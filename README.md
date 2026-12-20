@@ -80,6 +80,35 @@ return the controller to OFF, then restart the sauna normally.
   RUNNING and the measured temperature is greater than or equal to the set point.
   Use it for your Home Assistant automations (notifications, heater control, ...).
 
+## Tasmota plug verification and resync
+
+The controller can verify the sauna's power state against a Tasmota smart plug
+that switches mains power to the heater, and resync automatically on mismatch.
+
+- **Two paths, failover:** state is read over MQTT (`stat/tasmota_plug/POWER`)
+  and HTTP (`http://<plug-ip>/cm?cmnd=Power` every 30 s). Plug commands are sent
+  over **both** paths (`cmnd/tasmota_plug/POWER` via MQTT and
+  `/cm?cmnd=Power ON|OFF` via HTTP), so either path acts as failover.
+- **Confirmed state only:** a plug state is trusted when it is fresh (< 2 min)
+  from at least one source. If MQTT and HTTP disagree, or neither is reachable,
+  the state is UNKNOWN and **no action is taken**.
+- **Mismatch handling:** when the confirmed plug state differs from the
+  controller state for 3 consecutive checks (~30 s), the controller:
+  1. cycles the Sauna Power relay once and aligns its state with the plug,
+  2. re-checks after 5 s,
+  3. if still mismatched, power cycles the Tasmota plug, ending in the
+     controller's state (ON if it believes the sauna should be powered, OFF
+     otherwise),
+  4. re-checks and logs the result.
+- **Safety guards:** only one resync runs at a time; user buttons are blocked
+  during a sequence; a 10 min cooldown follows each attempt; resync aborts if
+  the plug state becomes unknown. As requested, a confirmed mismatch **can cut
+  mains power to the plug even while the sauna is RUNNING**.
+- **Configuration:** set the plug IP in the three `http_request` URLs and the
+  MQTT topic (`tasmota_plug`) in the `mqtt_subscribe` text sensor and the two
+  `mqtt.publish` actions in `esphome/sauna-controller.yaml`. Add `mqtt_broker`,
+  `mqtt_username` and `mqtt_password` to `secrets.yaml`.
+
 ## Home Assistant entities
 
 | Entity | Purpose |
@@ -93,6 +122,8 @@ return the controller to OFF, then restart the sauna normally.
 | `binary_sensor.sauna_running` | Running state |
 | `binary_sensor.temp_reached` | Set point reached |
 | `text_sensor.sauna_state` | OFF / POWERED / RUNNING |
+| `text_sensor.plug_state` | Confirmed Tasmota plug state (ON / OFF / UNKNOWN) |
+| `binary_sensor.plug_in_sync` | Confirmed plug state matches controller state |
 
 Entity IDs assume the names above; if your Home Assistant prefixes them with the
 device name, adjust the IDs in the dashboard file.
@@ -112,4 +143,4 @@ Add the view through Home Assistant's raw configuration editor.
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
 - `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
-  2026.12.1 (RAM 38.5%, Flash 45.5%).
+  2026.12.1 (RAM 43.3%, Flash 61.9%).

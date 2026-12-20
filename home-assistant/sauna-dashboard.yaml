@@ -83,3 +83,7 @@ cards:
         name: Set Temp
       - entity: binary_sensor.temp_reached
         name: Temp Reached
+      - entity: text_sensor.plug_state
+        name: Tasmota Plug
+      - entity: binary_sensor.plug_in_sync
+        name: In Sync With Plug
