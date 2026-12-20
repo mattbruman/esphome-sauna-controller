@@ -8,6 +8,9 @@ const SAUNA_DEFAULTS = {
   heat_button: 'button.heat_now',
   power_button: 'button.sauna_power',
   start_button: 'button.sauna_start',
+  aspect_ratio: null,
+  height: null,
+  debug: false,
 };
 
 class SaunaCard extends HTMLElement {
@@ -83,13 +86,20 @@ class SaunaCard extends HTMLElement {
     if (!el || !this._hass) return;
     const entity = this._config[el.getAttribute('data-action') + '_button'];
     if (!entity) return;
-    this._hass.callService('button', 'press', { entity_id: entity });
+    console.log('sauna-card: press', entity);
+    if (!this._hass.states[entity]) {
+      console.warn('sauna-card: entity not found in Home Assistant:', entity);
+    }
+    Promise.resolve(this._hass.callService('button', 'press', { entity_id: entity })).catch((err) => {
+      console.error('sauna-card: button.press failed for', entity, err);
+    });
   }
 
   _render() {
     const c = this._config;
-    const running = this._state(c.running_entity) === 'on';
-    const powered = this._state(c.powered_entity) === 'on';
+    const runningState = this._state(c.running_entity);
+    const poweredState = this._state(c.powered_entity);
+    const running = runningState === 'on';
     const plug = this._state(c.plug_state_entity);
     const heating = plug === 'HEATING' || (running && this._trend !== 'falling');
     const cooling = !heating && (this._trend === 'falling' || plug === 'OFF' || plug === 'POWERED');
@@ -101,8 +111,9 @@ class SaunaCard extends HTMLElement {
     const setText = Number.isNaN(setpoint) ? '--' : setpoint.toFixed(0) + '°F';
 
     const W = 1000;
-    const H = Math.round(W * this._aspect);
-    const signature = [running, powered, plug, this._trend, tempText, setText, glow, W, H].join('|');
+    const ratio = c.aspect_ratio || 1 / this._aspect;
+    const H = Math.round(W / ratio);
+    const signature = [runningState, poweredState, plug, this._trend, tempText, setText, glow, W, H, c.height, c.debug].join('|');
     if (signature === this._signature) return;
     this._signature = signature;
 
@@ -112,8 +123,9 @@ class SaunaCard extends HTMLElement {
         <text x="${x + 140}" y="${H * 0.86 + 57}" text-anchor="middle">${label}</text>
       </g>`;
 
+    const svgStyle = c.height ? `style="height:${c.height};width:100%"` : '';
     const svg = `
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" class="sauna-svg ${glow}">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" class="sauna-svg ${glow}" ${svgStyle}>
         <image href="${c.image}" x="0" y="0" width="${W}" height="${H}"></image>
         <ellipse class="glow" cx="${W / 2}" cy="${H * 0.42}" rx="${W * 0.38}" ry="${H * 0.25}"></ellipse>
         <text class="temp-label" x="${W / 2}" y="${H * 0.36}" text-anchor="middle">Now</text>
@@ -122,8 +134,24 @@ class SaunaCard extends HTMLElement {
         <text class="temp-value small" x="${W / 2}" y="${H * 0.56}" text-anchor="middle">${setText}</text>
         ${button('heat', 'Heat Now', 50, !running)}
         ${button('power', 'Power', 360, true)}
-        ${button('start', 'Start', 670, powered && !running)}
+        ${button('start', 'Start', 670, runningState !== 'on' && poweredState !== 'off')}
       </svg>`;
+
+    let debugHtml = '';
+    if (c.debug) {
+      const entities = [
+        c.temp_entity, c.setpoint_entity, c.running_entity, c.powered_entity,
+        c.plug_state_entity, c.heat_button, c.power_button, c.start_button,
+      ];
+      const rows = entities.map((entity) => {
+        const state = this._hass && this._hass.states[entity];
+        if (!state) {
+          console.warn('sauna-card: entity not found:', entity);
+        }
+        return `<div class="dbg-row"><code>${entity}</code><span>${state ? state.state : 'NOT FOUND'}</span></div>`;
+      }).join('');
+      debugHtml = `<div class="sauna-debug"><strong>Entity check</strong>${rows}</div>`;
+    }
 
     this.innerHTML = `
       <div class="sauna-card">
@@ -142,8 +170,11 @@ class SaunaCard extends HTMLElement {
           .sauna-svg .sauna-btn text { font-size: 36px; stroke-width: 4px; }
           .sauna-svg .sauna-btn { cursor: pointer; }
           .sauna-svg .sauna-btn.disabled { opacity: 0.35; pointer-events: none; }
+          .sauna-debug { padding: 8px 12px; font-size: 12px; }
+          .sauna-debug .dbg-row { display: flex; justify-content: space-between; gap: 8px; }
         </style>
         ${svg}
+        ${debugHtml}
       </div>`;
   }
 }
