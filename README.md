@@ -1,35 +1,40 @@
 # esphome-sauna-controller
 
 ESPHome firmware and Home Assistant dashboard for a shared infrared sauna controller
-(ESP8266 / ESP-01). The firmware drives the sauna heater's power and start buttons
+(D1 mini / ESP8266). The firmware drives the sauna heater's power and start buttons
 through two relays, enforces a safe power/start sequence, remembers the sauna state
-across power loss, and exposes a web UI plus Home Assistant entities.
+across power loss, and uses a Tasmota smart plug's power draw plus temperature trends
+to verify that button presses took effect.
 
 ## Hardware
 
-- ESP-01 (ESP8266, 1 MB flash)
-- Relay 1 on GPIO5: emulates the heater **power** button (momentary pulse)
-- Relay 2 on GPIO4: emulates the heater **start** button (momentary pulse)
-- DS18B20 temperature sensor on GPIO0 (1-wire bus)
+- D1 mini (ESP8266, 4 MB flash)
+- Relay 1 on GPIO5 (D1): emulates the heater **power** button (momentary pulse)
+- Relay 2 on GPIO4 (D2): emulates the heater **start** button (momentary pulse)
+- DS18B20 temperature sensor on GPIO0 (D3, 1-wire bus)
+- Tasmota smart plug: **read-only** power draw monitoring (the ESP is powered
+  through the sauna, so the plug is never switched off)
 
-Relays are assumed active HIGH, as in the original configuration. If your relay
-board is active LOW, set `inverted: true` on the two GPIO switches in
-`esphome/sauna-controller.yaml`.
+Relays are assumed active HIGH. If your relay board is active LOW, set
+`inverted: true` on the two GPIO switches in `esphome/sauna-controller.yaml`.
 
 ## Firmware setup
 
 1. Copy `esphome/secrets.yaml.example` to `esphome/secrets.yaml` and fill in real
    values (WiFi, API encryption key, OTA password, web UI password, fallback AP
-   password). `secrets.yaml` is gitignored — never commit it.
-2. Build and flash:
+   password, MQTT username/password). `secrets.yaml` is gitignored — never commit it.
+2. Set the plug and threshold values in the `substitutions` block near the top of
+   `esphome/sauna-controller.yaml` (see below).
+3. Build and flash:
 
    ```bash
    esphome compile esphome/sauna-controller.yaml
+   esphome upload esphome/sauna-controller.yaml   # first flash via USB serial
    ```
 
    The config targets ESPHome 2026.12.1 (the temperature sensor uses the current
    `one_wire` + `dallas_temp` components; older ESPHome releases still use `dallas`).
-3. Open the device web UI at `http://sauna-controller.local` (user `admin`,
+4. Open the device web UI at `http://sauna-controller.local` (user `admin`,
    password from `secrets.yaml`). It provides the Heat Now, Power and Start
    buttons, Set Temp input, and live temperature/state readouts.
 
@@ -55,8 +60,8 @@ Interlocks:
 
 - **Start is rejected when the sauna is OFF** (power must be pressed first) and
   **when it is already RUNNING**.
-- A busy flag blocks any new command while a relay pulse sequence is in progress,
-  so power/start pulses can never overlap.
+- A busy flag blocks any new command while a relay pulse, verification, reset or
+  sanity sequence is in progress, so relay pulses can never overlap.
 - Relay pulses are 500 ms; both relay GPIOs are `internal`, so only the intentional
   Power/Start buttons are exposed in the web UI and Home Assistant.
 
@@ -69,48 +74,64 @@ Interlocks:
 - The **Set Temp** number is also restored from flash.
 
 Important: after a power loss the restored state is the **last known** state, not a
-verified heater state. If the heater itself lost power, press **Power** once to
-return the controller to OFF, then restart the sauna normally.
+verified heater state. The post-press and sanity checks below help detect when
+reality and the controller state diverge.
 
-## Set Temp and Temp Reached
+## Tasmota plug monitoring (read-only)
 
-- **Set Temp** (`number.set_temp`, 40–100 °C, default 80) is editable in the device
-  web UI and in Home Assistant. It is only a threshold value.
-- **Temp Reached** (`binary_sensor.temp_reached`) turns on when the sauna is
-  RUNNING and the measured temperature is greater than or equal to the set point.
-  Use it for your Home Assistant automations (notifications, heater control, ...).
+The Tasmota smart plug is **read-only**: the ESP is powered through the sauna, so
+the firmware never sends plug power commands and never power cycles the plug. It
+only reads power draw (watts) to verify that button presses took effect.
 
-## Tasmota plug verification and resync
+- **Two read paths, failover:** watts come from the Tasmota `ENERGY` report over
+  MQTT (with an active `Energy` query every 15 s) and from HTTP
+  (`http://<plug-ip>/cm?cmnd=Energy` every 15 s). HTTP is primary; MQTT is the
+  failover source.
+- **Thresholds (substitutions):** <1 W = OFF, <20 W = POWERED, ≥200 W = HEATING,
+  20–200 W = indeterminate (checks are skipped for indeterminate/unknown readings).
 
-The controller can verify the sauna's power state against a Tasmota smart plug
-that switches mains power to the heater, and resync automatically on mismatch.
+### Post-press verification and reset
 
-- **Two paths, failover:** state is read over MQTT (active `POWER` query every
-  15 s, reply on `<prefix>/<topic>/POWER`) and HTTP
-  (`http://<plug-ip>/cm?cmnd=Power` every 15 s). Plug commands are sent
-  over **both** paths (`cmnd/<topic>/POWER` via MQTT and
-  `/cm?cmnd=Power ON|OFF` via HTTP), so either path acts as failover.
-- **Confirmed state only:** a plug state is trusted when it is fresh (< 2 min)
-  from at least one source. If MQTT and HTTP disagree, or neither is reachable,
-  the state is UNKNOWN and **no action is taken**.
-- **Mismatch handling:** when the confirmed plug state differs from the
-  controller state for 3 consecutive checks (~30 s), the controller:
-  1. cycles the Sauna Power relay once and aligns its state with the plug,
-  2. re-checks after 5 s,
-  3. if still mismatched, power cycles the Tasmota plug, ending in the
-     controller's state (ON if it believes the sauna should be powered, OFF
-     otherwise),
-  4. re-checks and logs the result.
-- **Safety guards:** only one resync runs at a time; user buttons are blocked
-  during a sequence; a 10 min cooldown follows each attempt; resync aborts if
-  the plug state becomes unknown. As requested, a confirmed mismatch **can cut
-  mains power to the plug even while the sauna is RUNNING**.
-- **Configuration:** set `plug_http_ip`, `plug_mqtt_state_topic`,
-  `plug_mqtt_command_topic` and `mqtt_broker` in the `substitutions` block near
-  the top of `esphome/sauna-controller.yaml`. The MQTT values are the **full**
-  topics: for a plug with topic `sauna_plug` and the default Tasmota prefix,
-  use `tasmota/sauna_plug/POWER` for state and `cmnd/sauna_plug/POWER` for
-  commands. Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
+After each button press the controller waits `verify_delay`, re-reads the plug,
+and checks the result:
+
+- Power ON or OFF → expect **1–<200 W** (plug stays on, heater not heating).
+- Start or Heat Now → expect **≥200 W** (heating).
+
+If the reading does not match, the press did not take and the **reset sequence**
+runs: cycle the Sauna Power relay once, then confirm the draw is back to
+**1–<200 W**. The plug itself is never touched.
+
+### 5-minute temperature-trend sanity check
+
+Every `sanity_interval` (default 5 min) the controller compares the current sauna
+temperature with the previous check:
+
+- While **RUNNING** the temperature should be **rising**. If it is **falling**,
+  the controller cycles the power relay and triggers the heating cycle again.
+- While **OFF/POWERED** the temperature should be **falling**. If it is
+  **rising**, the controller cycles the Sauna Power relay.
+
+A small margin (`sanity_temp_margin`, default 0.2 °C) ignores sensor noise. The
+first check only establishes a baseline.
+
+### Configuration
+
+All plug/threshold values live in the `substitutions` block near the top of
+`esphome/sauna-controller.yaml`:
+
+- `plug_http_ip` — Tasmota plug IP address
+- `plug_mqtt_energy_topic` — full MQTT stat topic, e.g. `tasmota/sauna_plug/ENERGY`
+- `plug_mqtt_energy_command_topic` — full MQTT command topic for queries, e.g.
+  `cmnd/sauna_plug/Energy`
+- `mqtt_broker` — MQTT broker address
+- `plug_off_max_watts`, `plug_powered_max_watts`, `plug_heating_min_watts` — power
+  thresholds (defaults 1 / 20 / 200 W)
+- `verify_delay` — wait after a button press before verifying (default 15 s)
+- `sanity_interval` — temperature-trend sanity check interval (default 5 min)
+- `sanity_temp_margin` — temperature trend noise margin (default 0.2 °C)
+
+Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 
 ## Home Assistant entities
 
@@ -125,8 +146,8 @@ that switches mains power to the heater, and resync automatically on mismatch.
 | `binary_sensor.sauna_running` | Running state |
 | `binary_sensor.temp_reached` | Set point reached |
 | `text_sensor.sauna_state` | OFF / POWERED / RUNNING |
-| `text_sensor.plug_state` | Confirmed Tasmota plug state (ON / OFF / UNKNOWN) |
-| `binary_sensor.plug_in_sync` | Confirmed plug state matches controller state |
+| `text_sensor.plug_state` | Inferred from plug watts: OFF / POWERED / HEATING / UNKNOWN |
+| `binary_sensor.plug_in_sync` | Plug draw matches controller expectation |
 
 Entity IDs assume the names above; if your Home Assistant prefixes them with the
 device name, adjust the IDs in the dashboard file.
@@ -137,8 +158,8 @@ device name, adjust the IDs in the dashboard file.
 
 - a graphical sauna card (state badge, temperature, animated heating, progress
   toward the set point, power/heat indicators) — requires **HACS -> button-card**;
-- an entities card with the Power/Start buttons, Set Temp and Temp Reached, which
-  works without any custom card.
+- an entities card with the Heat Now/Power/Start buttons, Set Temp, Temp Reached
+  and plug status, which works without any custom card.
 
 Add the view through Home Assistant's raw configuration editor.
 
@@ -146,4 +167,4 @@ Add the view through Home Assistant's raw configuration editor.
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
 - `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
-  2026.12.1 (RAM 43.3%, Flash 61.9%).
+  2026.12.1 (RAM 43.0%, Flash 50.8%).

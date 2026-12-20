@@ -8,14 +8,22 @@ esp8266:
   # survive a power loss. Default is RTC memory, which is lost on power loss.
   restore_from_flash: true
 
-# Variables to customize for your setup (Tasmota plug IP, MQTT topics, broker).
-# MQTT topics are the FULL topics: state includes the Tasmota %prefix%
-# (default "tasmota"), commands use the "cmnd" prefix.
+# Variables to customize for your setup. MQTT topics are the FULL topics.
 substitutions:
   plug_http_ip: "192.168.1.50"
-  plug_mqtt_state_topic: "tasmota/sauna_plug/POWER"
-  plug_mqtt_command_topic: "cmnd/sauna_plug/POWER"
+  plug_mqtt_energy_topic: "tasmota/sauna_plug/ENERGY"
+  plug_mqtt_energy_command_topic: "cmnd/sauna_plug/Energy"
   mqtt_broker: "192.168.1.10"
+  # Power draw thresholds (watts): <1 OFF, <20 POWERED, >=200 HEATING,
+  # 20-200 indeterminate.
+  plug_off_max_watts: "1"
+  plug_powered_max_watts: "20"
+  plug_heating_min_watts: "200"
+  # Wait after a button press before verifying the power draw.
+  verify_delay: "15s"
+  # Periodic temperature-trend sanity check.
+  sanity_interval: "5min"
+  sanity_temp_margin: "0.2"
 
 logger:
 
@@ -45,12 +53,9 @@ web_server:
     password: !secret webui_password
     type: digest
 
-# Tasmota smart plug connection (mains power to the sauna heater).
-# MQTT and HTTP are both configured and act as failover for each other:
-# commands are sent over both paths and the plug state is trusted when either
-# source reports it fresh. If both disagree or neither is reachable, no action
-# is taken. Set plug_http_ip, plug_mqtt_state_topic, plug_mqtt_command_topic
-# and mqtt_broker in the substitutions block above.
+# Tasmota smart plug is READ-ONLY: the ESP is powered through the sauna, so
+# the plug is never switched off. MQTT and HTTP both read the energy (watts)
+# and act as failover for each other. Set the values in substitutions above.
 mqtt:
   broker: "${mqtt_broker}"
   username: !secret mqtt_username
@@ -61,7 +66,7 @@ http_request:
   # Plain http:// to the Tasmota plug on the LAN; ESP8266 cannot verify TLS.
   verify_ssl: false
   # TLS is unused (plain http:// only); dropping it saves flash so OTA updates
-  # have room for a second firmware image on the 1 MB ESP-01.
+  # have room for a second firmware image.
   esp8266_disable_ssl_support: true
 
 globals:
@@ -80,42 +85,43 @@ globals:
     restore_value: true
     storage: flash
     update_interval: 250ms
-  # Not persisted: guards against overlapping relay pulses after a reboot.
+  # Guards relay pulses, verification, reset and sanity sequences.
   - id: sequence_busy
     type: bool
     initial_value: "false"
-  # Tasmota plug verification state (not persisted).
-  # plug_mqtt_state/plug_http_state: -1 unknown, 0 OFF, 1 ON.
-  # *_seen: millis() of the last message from that source.
-  - id: plug_mqtt_state
-    type: int
-    initial_value: "-1"
-  - id: plug_mqtt_seen
-    type: uint32_t
-    initial_value: "0"
-  - id: plug_http_state
-    type: int
+  # Tasmota energy readings (watts), -1 = no fresh reading.
+  - id: plug_http_watts
+    type: float
     initial_value: "-1"
   - id: plug_http_seen
     type: uint32_t
     initial_value: "0"
-  # Confirmed plug state after combining both sources: -1 unknown/conflict.
-  - id: plug_confirmed
-    type: int
+  - id: plug_mqtt_watts
+    type: float
     initial_value: "-1"
-  - id: mismatch_count
-    type: int
-    initial_value: "0"
-  - id: resync_active
-    type: bool
-    initial_value: "false"
-  # millis() deadline until which resync is suppressed after a sequence.
-  - id: resync_cooldown
+  - id: plug_mqtt_seen
     type: uint32_t
     initial_value: "0"
-  - id: start_resync
+  # Confirmed watts (HTTP primary, MQTT failover) and inferred state:
+  # -1 unknown, 0 OFF, 1 POWERED, 2 HEATING.
+  - id: plug_confirmed_watts
+    type: float
+    initial_value: "-1"
+  - id: plug_inferred_state
+    type: int
+    initial_value: "-1"
+  # Verification expectation set by the button that was pressed.
+  - id: verify_expect_heating
     type: bool
     initial_value: "false"
+  # Temperature-trend sanity check state.
+  - id: last_sanity_temp
+    type: float
+    initial_value: "-1"
+  # 0 = none, 1 = power cycle + reheat, 2 = power cycle only.
+  - id: sanity_action
+    type: int
+    initial_value: "0"
 
 switch:
   # Relay 1 emulates the sauna heater power button (momentary pulse).
@@ -160,6 +166,10 @@ button:
                 ESP_LOGI("sauna", "Power toggled. Powered: %s, Running: %s",
                          id(sauna_powered) ? "yes" : "no",
                          id(sauna_running) ? "yes" : "no");
+            # Safety check: a power press should leave 1-<200 W draw.
+            - lambda: |-
+                id(verify_expect_heating) = false;
+            - script.execute: verify_after_button
           else:
             - lambda: |-
                 ESP_LOGW("sauna", "Power press ignored: another sequence is running");
@@ -184,6 +194,10 @@ button:
                 id(sauna_running) = true;
                 id(sequence_busy) = false;
                 ESP_LOGI("sauna", "Start pressed. Sauna is running");
+            # Safety check: a start press should lead to >=200 W heating.
+            - lambda: |-
+                id(verify_expect_heating) = true;
+            - script.execute: verify_after_button
           else:
             - lambda: |-
                 if (id(sequence_busy)) {
@@ -194,8 +208,7 @@ button:
                   ESP_LOGW("sauna", "Start press rejected: sauna is already running");
                 }
   # Heat Now performs the full startup in one press: from OFF it presses power,
-  # waits, then presses start; from POWERED it only presses start. Same
-  # interlocks as the individual buttons apply.
+  # waits, then presses start; from POWERED it only presses start.
   - platform: template
     id: heat_now_button
     name: "Heat Now"
@@ -226,6 +239,9 @@ button:
                 id(sauna_running) = true;
                 id(sequence_busy) = false;
                 ESP_LOGI("sauna", "Heat Now: sauna is running");
+            - lambda: |-
+                id(verify_expect_heating) = true;
+            - script.execute: verify_after_button
           else:
             - lambda: |-
                 if (id(sequence_busy)) {
@@ -275,17 +291,21 @@ binary_sensor:
         return false;
       }
       return id(sauna_running) && (t >= id(set_temp).state);
-  # On when a confirmed Tasmota plug state matches the controller state.
+  # On when the plug power draw matches what the controller state expects:
+  # HEATING (>=200 W) while running, 1-<200 W otherwise.
   - platform: template
     id: plug_in_sync
     name: "Plug In Sync"
     icon: mdi:check-circle
     lambda: |-
-      int confirmed = id(plug_confirmed);
-      if (confirmed < 0) {
+      float w = id(plug_confirmed_watts);
+      if (w < 0) {
         return false;
       }
-      return confirmed == (id(sauna_powered) ? 1 : 0);
+      if (id(sauna_running)) {
+        return w >= ${plug_heating_min_watts};
+      }
+      return w > ${plug_off_max_watts} && w < ${plug_heating_min_watts};
 
 text_sensor:
   - platform: template
@@ -300,31 +320,35 @@ text_sensor:
         return std::string("POWERED");
       }
       return std::string("OFF");
-  # Raw Tasmota POWER state received over MQTT (internal, used for resync).
+  # Raw Tasmota ENERGY report received over MQTT (internal, used for watts).
   - platform: mqtt_subscribe
-    id: plug_mqtt_power
-    name: "Tasmota Plug Power (MQTT)"
+    id: plug_mqtt_energy
+    name: "Tasmota Plug Energy (MQTT)"
     internal: true
-    topic: "${plug_mqtt_state_topic}"
+    topic: "${plug_mqtt_energy_topic}"
     on_value:
       - lambda: |-
-          if (x == "ON") {
-            id(plug_mqtt_state) = 1;
-          } else if (x == "OFF") {
-            id(plug_mqtt_state) = 0;
+          size_t pos = x.find("\"POWER\":");
+          if (pos != std::string::npos) {
+            pos += 8;
+            id(plug_mqtt_watts) = (float) atof(x.c_str() + pos);
+            id(plug_mqtt_seen) = millis();
+            ESP_LOGI("plug", "MQTT energy: %.1f W", id(plug_mqtt_watts));
           }
-          id(plug_mqtt_seen) = millis();
-  # Confirmed plug state combining MQTT and HTTP: ON / OFF / UNKNOWN.
+  # Inferred sauna state from confirmed plug power draw.
   - platform: template
     id: plug_state
     name: "Plug State"
     update_interval: 1s
     lambda: |-
-      if (id(plug_confirmed) == 1) {
-        return std::string("ON");
-      }
-      if (id(plug_confirmed) == 0) {
+      if (id(plug_inferred_state) == 0) {
         return std::string("OFF");
+      }
+      if (id(plug_inferred_state) == 1) {
+        return std::string("POWERED");
+      }
+      if (id(plug_inferred_state) == 2) {
+        return std::string("HEATING");
       }
       return std::string("UNKNOWN");
 
@@ -345,229 +369,226 @@ sensor:
           send_first_at: 3
 
 script:
-  # Poll the Tasmota plug over HTTP and parse {"POWER":"ON"|"OFF"}.
+  # Poll the Tasmota plug energy over HTTP and parse the POWER (watts) field.
   - id: poll_plug_http
     mode: single
     then:
       - http_request.get:
-          url: "http://${plug_http_ip}/cm?cmnd=Power"
+          url: "http://${plug_http_ip}/cm?cmnd=Energy"
           capture_response: true
           on_response:
             - lambda: |-
-                if (body.find("\"POWER\":\"ON\"") != std::string::npos) {
-                  id(plug_http_state) = 1;
-                } else if (body.find("\"POWER\":\"OFF\"") != std::string::npos) {
-                  id(plug_http_state) = 0;
+                size_t pos = body.find("\"POWER\":");
+                if (pos != std::string::npos) {
+                  pos += 8;
+                  id(plug_http_watts) = (float) atof(body.c_str() + pos);
+                  id(plug_http_seen) = millis();
+                  ESP_LOGI("plug", "HTTP energy: %.1f W", id(plug_http_watts));
+                } else {
+                  ESP_LOGW("plug", "HTTP energy response missing POWER field");
                 }
-                id(plug_http_seen) = millis();
-                ESP_LOGI("plug", "HTTP plug poll: state=%d", id(plug_http_state));
           on_error:
             - lambda: |-
-                ESP_LOGW("plug", "HTTP plug poll failed");
-  # Actively ask the Tasmota plug for its state over MQTT. Tasmota answers an
-  # empty POWER command with the current state on the stat topic.
+                ESP_LOGW("plug", "HTTP energy poll failed");
+  # Actively ask the Tasmota plug for an energy report over MQTT. Tasmota
+  # answers an empty Energy command with the report on the stat topic.
   - id: query_plug_mqtt
     mode: single
     then:
       - mqtt.publish:
-          topic: "${plug_mqtt_command_topic}"
+          topic: "${plug_mqtt_energy_command_topic}"
           payload: ""
-  # Plug power commands go out over BOTH paths (MQTT + HTTP). Both are
-  # idempotent, so whichever path is reachable acts as failover.
-  - id: plug_power_on
-    mode: single
-    then:
-      - mqtt.publish:
-          topic: "${plug_mqtt_command_topic}"
-          payload: "ON"
-      - http_request.get:
-          url: "http://${plug_http_ip}/cm?cmnd=Power%20ON"
-          on_error:
-            - lambda: |-
-                ESP_LOGW("plug", "HTTP plug ON command failed");
-  - id: plug_power_off
-    mode: single
-    then:
-      - mqtt.publish:
-          topic: "${plug_mqtt_command_topic}"
-          payload: "OFF"
-      - http_request.get:
-          url: "http://${plug_http_ip}/cm?cmnd=Power%20OFF"
-          on_error:
-            - lambda: |-
-                ESP_LOGW("plug", "HTTP plug OFF command failed");
-  # Combine fresh MQTT/HTTP states into plug_confirmed and count consecutive
-  # mismatches against the controller state. A mismatch must be confirmed by
-  # 3 consecutive checks (~30s) before any resync starts. Offline plug or
-  # disagreeing sources never trigger action.
-  - id: evaluate_plug
+  # Combine fresh HTTP/MQTT watt readings (HTTP primary, MQTT failover) and
+  # infer the sauna state from the power draw thresholds.
+  - id: update_confirmed
     mode: single
     then:
       - lambda: |-
           uint32_t now = millis();
-          int mqtt_state = -1;
-          if (id(plug_mqtt_state) >= 0 && (now - id(plug_mqtt_seen)) < 120000) {
-            mqtt_state = id(plug_mqtt_state);
+          float http_w = -1;
+          if (id(plug_http_watts) >= 0 && (now - id(plug_http_seen)) < 120000) {
+            http_w = id(plug_http_watts);
           }
-          int http_state = -1;
-          if (id(plug_http_state) >= 0 && (now - id(plug_http_seen)) < 120000) {
-            http_state = id(plug_http_state);
+          float mqtt_w = -1;
+          if (id(plug_mqtt_watts) >= 0 && (now - id(plug_mqtt_seen)) < 120000) {
+            mqtt_w = id(plug_mqtt_watts);
           }
-          int confirmed = -1;
-          if (mqtt_state >= 0 && http_state >= 0) {
-            if (mqtt_state == http_state) {
-              confirmed = mqtt_state;
-            } else {
-              ESP_LOGW("plug", "MQTT and HTTP plug states disagree; no action");
+          float confirmed = -1;
+          if (http_w >= 0) {
+            confirmed = http_w;
+          } else if (mqtt_w >= 0) {
+            confirmed = mqtt_w;
+          }
+          if (http_w >= 0 && mqtt_w >= 0 && fabs(http_w - mqtt_w) > 20) {
+            ESP_LOGW("plug", "HTTP/MQTT power differ: %.1f vs %.1f W", http_w, mqtt_w);
+          }
+          id(plug_confirmed_watts) = confirmed;
+          int state = -1;
+          if (confirmed >= 0) {
+            if (confirmed < ${plug_off_max_watts}) {
+              state = 0;
+            } else if (confirmed >= ${plug_heating_min_watts}) {
+              state = 2;
+            } else if (confirmed < ${plug_powered_max_watts}) {
+              state = 1;
             }
-          } else if (mqtt_state >= 0) {
-            confirmed = mqtt_state;
-          } else if (http_state >= 0) {
-            confirmed = http_state;
           }
-          id(plug_confirmed) = confirmed;
-          int controller = id(sauna_powered) ? 1 : 0;
-          if (confirmed < 0) {
-            id(mismatch_count) = 0;
-          } else if (confirmed != controller) {
-            id(mismatch_count) = id(mismatch_count) + 1;
-            ESP_LOGW("plug", "Sauna/plug mismatch (%d consecutive checks)", id(mismatch_count));
-          } else {
-            id(mismatch_count) = 0;
-          }
-          if (id(mismatch_count) >= 3 && !id(resync_active) && !id(sequence_busy) &&
-              (int32_t)(now - id(resync_cooldown)) >= 0) {
-            id(start_resync) = true;
-          }
+          id(plug_inferred_state) = state;
+  # Safety check after a button press. Power presses should leave 1-<200 W;
+  # start/heat presses should reach >=200 W. On failure run the reset sequence.
+  - id: verify_after_button
+    mode: single
+    then:
       - if:
           condition:
             lambda: |-
-              return id(start_resync);
+              return id(sequence_busy);
           then:
             - lambda: |-
-                id(start_resync) = false;
-                id(resync_active) = true;
-                id(mismatch_count) = 0;
-            - script.execute: resync_sequence
-  # Resync sequence: 1) cycle the Sauna Power relay once and align the
-  # controller state with the confirmed plug state, 2) re-check, 3) if still
-  # out of sync, power cycle the Tasmota plug ending in the controller's
-  # state, 4) re-check and report. Any unknown plug state aborts the sequence.
-  - id: resync_sequence
+                ESP_LOGW("plug", "Verify skipped: another sequence is running");
+          else:
+            - lambda: |-
+                id(sequence_busy) = true;
+            - delay: ${verify_delay}
+            - script.execute: poll_plug_http
+            - script.execute: query_plug_mqtt
+            - delay: 5s
+            - script.execute: update_confirmed
+            - if:
+                condition:
+                  lambda: |-
+                    return id(plug_confirmed_watts) < 0;
+                then:
+                  - lambda: |-
+                      ESP_LOGW("plug", "Verify skipped: power unknown");
+                      id(sequence_busy) = false;
+                else:
+                  - if:
+                      condition:
+                        lambda: |-
+                          if (id(verify_expect_heating)) {
+                            return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                          }
+                          return id(plug_confirmed_watts) > ${plug_off_max_watts} &&
+                                 id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                      then:
+                        - lambda: |-
+                            ESP_LOGI("plug", "Verify OK: %.1f W", id(plug_confirmed_watts));
+                            id(sequence_busy) = false;
+                      else:
+                        - lambda: |-
+                            ESP_LOGW("plug", "Verify FAILED: got %.1f W", id(plug_confirmed_watts));
+                        - script.execute: reset_sequence
+  # Reset after a failed check: cycle the Sauna Power relay once (the plug is
+  # never switched), then confirm the draw is back to 1-<200 W.
+  - id: reset_sequence
     mode: single
     then:
       - lambda: |-
-          ESP_LOGW("plug", "Resync: cycling Sauna Power relay");
-          id(sequence_busy) = true;
+          ESP_LOGW("plug", "Reset: cycling Sauna Power relay");
       - switch.turn_on: relay_power
       - delay: 500ms
       - switch.turn_off: relay_power
       - lambda: |-
-          id(sauna_powered) = id(plug_confirmed) == 1;
-          if (!id(sauna_powered)) {
-            id(sauna_running) = false;
-          }
-      - delay: 5s
+          id(sauna_powered) = !id(sauna_powered);
+          id(sauna_running) = false;
+      - delay: ${verify_delay}
       - script.execute: poll_plug_http
-      - delay: 6s
-      - lambda: |-
-          uint32_t now = millis();
-          int mqtt_state = -1;
-          if (id(plug_mqtt_state) >= 0 && (now - id(plug_mqtt_seen)) < 120000) {
-            mqtt_state = id(plug_mqtt_state);
-          }
-          int http_state = -1;
-          if (id(plug_http_state) >= 0 && (now - id(plug_http_seen)) < 120000) {
-            http_state = id(plug_http_state);
-          }
-          int confirmed = -1;
-          if (mqtt_state >= 0 && http_state >= 0) {
-            if (mqtt_state == http_state) {
-              confirmed = mqtt_state;
-            }
-          } else if (mqtt_state >= 0) {
-            confirmed = mqtt_state;
-          } else if (http_state >= 0) {
-            confirmed = http_state;
-          }
-          id(plug_confirmed) = confirmed;
+      - script.execute: query_plug_mqtt
+      - delay: 5s
+      - script.execute: update_confirmed
       - if:
           condition:
             lambda: |-
-              return id(plug_confirmed) < 0;
+              return id(plug_confirmed_watts) > ${plug_off_max_watts} &&
+                     id(plug_confirmed_watts) < ${plug_heating_min_watts};
           then:
             - lambda: |-
-                ESP_LOGW("plug", "Resync aborted: plug state unknown");
-                id(resync_active) = false;
-                id(sequence_busy) = false;
-                id(resync_cooldown) = millis() + 60000;
+                ESP_LOGI("plug", "Reset OK: %.1f W (powered, not heating)", id(plug_confirmed_watts));
           else:
+            - lambda: |-
+                ESP_LOGW("plug", "Reset FAILED: expected 1-<200 W, got %.1f W", id(plug_confirmed_watts));
+      - lambda: |-
+          id(sequence_busy) = false;
+  # Periodic sanity check using the sauna temperature trend. While RUNNING the
+  # temperature should rise; otherwise it should fall. On a wrong trend, cycle
+  # the power relay, and if heat was expected also trigger the heating cycle
+  # again.
+  - id: sanity_check
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return !id(sequence_busy);
+          then:
+            - lambda: |-
+                id(sequence_busy) = true;
             - if:
                 condition:
                   lambda: |-
-                    return id(plug_confirmed) == (id(sauna_powered) ? 1 : 0);
+                    return !isnan(id(sauna_temp).state);
                 then:
                   - lambda: |-
-                      ESP_LOGI("plug", "Resync complete: sauna and plug in sync");
-                      id(resync_active) = false;
-                      id(sequence_busy) = false;
-                      id(resync_cooldown) = millis() + 600000;
+                      float t = id(sauna_temp).state;
+                      float prev = id(last_sanity_temp);
+                      id(last_sanity_temp) = t;
+                      id(sanity_action) = 0;
+                      if (prev >= 0) {
+                        float delta = t - prev;
+                        if (id(sauna_running)) {
+                          if (delta < -${sanity_temp_margin}) {
+                            ESP_LOGW("sanity", "Temp falling while should rise (%.2f C); power cycle + reheat", delta);
+                            id(sanity_action) = 1;
+                          }
+                        } else {
+                          if (delta > ${sanity_temp_margin}) {
+                            ESP_LOGW("sanity", "Temp rising while should fall (%.2f C); power cycle", delta);
+                            id(sanity_action) = 2;
+                          }
+                        }
+                      } else {
+                        ESP_LOGI("sanity", "Sanity baseline temp %.1f C", t);
+                      }
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(sanity_action) != 0;
+                      then:
+                        - switch.turn_on: relay_power
+                        - delay: 500ms
+                        - switch.turn_off: relay_power
+                        - lambda: |-
+                            id(sauna_powered) = !id(sauna_powered);
+                            id(sauna_running) = false;
+                        - if:
+                            condition:
+                              lambda: |-
+                                return id(sanity_action) == 1;
+                            then:
+                              - delay: 1s
+                              - if:
+                                  condition:
+                                    lambda: |-
+                                      return !id(sauna_powered);
+                                  then:
+                                    - switch.turn_on: relay_power
+                                    - delay: 500ms
+                                    - switch.turn_off: relay_power
+                                    - delay: 1s
+                                    - lambda: |-
+                                        id(sauna_powered) = true;
+                              - switch.turn_on: relay_start
+                              - delay: 500ms
+                              - switch.turn_off: relay_start
+                              - lambda: |-
+                                  id(sauna_running) = true;
                 else:
                   - lambda: |-
-                      ESP_LOGW("plug", "Resync: power cycling Tasmota plug");
-                  - if:
-                      condition:
-                        lambda: |-
-                          return id(sauna_powered);
-                      then:
-                        - script.execute: plug_power_off
-                        - delay: 5s
-                        - script.execute: plug_power_on
-                      else:
-                        - script.execute: plug_power_on
-                        - delay: 5s
-                        - script.execute: plug_power_off
-                  - delay: 8s
-                  - script.execute: poll_plug_http
-                  - delay: 6s
-                  - lambda: |-
-                      uint32_t now = millis();
-                      int mqtt_state = -1;
-                      if (id(plug_mqtt_state) >= 0 && (now - id(plug_mqtt_seen)) < 120000) {
-                        mqtt_state = id(plug_mqtt_state);
-                      }
-                      int http_state = -1;
-                      if (id(plug_http_state) >= 0 && (now - id(plug_http_seen)) < 120000) {
-                        http_state = id(plug_http_state);
-                      }
-                      int confirmed = -1;
-                      if (mqtt_state >= 0 && http_state >= 0) {
-                        if (mqtt_state == http_state) {
-                          confirmed = mqtt_state;
-                        }
-                      } else if (mqtt_state >= 0) {
-                        confirmed = mqtt_state;
-                      } else if (http_state >= 0) {
-                        confirmed = http_state;
-                      }
-                      id(plug_confirmed) = confirmed;
-                  - if:
-                      condition:
-                        lambda: |-
-                          return id(plug_confirmed) >= 0 &&
-                                 id(plug_confirmed) == (id(sauna_powered) ? 1 : 0);
-                      then:
-                        - lambda: |-
-                            ESP_LOGI("plug", "Resync complete after plug power cycle");
-                            id(resync_active) = false;
-                            id(sequence_busy) = false;
-                            id(resync_cooldown) = millis() + 600000;
-                      else:
-                        - lambda: |-
-                            ESP_LOGW("plug", "Resync failed: sauna and plug still out of sync");
-                            id(resync_active) = false;
-                            id(sequence_busy) = false;
-                            id(resync_cooldown) = millis() + 600000;
+                      ESP_LOGW("sanity", "Sanity skipped: no temperature");
+            - lambda: |-
+                id(sanity_action) = 0;
+                id(sequence_busy) = false;
 
 interval:
   - interval: 15s
@@ -575,15 +596,12 @@ interval:
       - if:
           condition:
             lambda: |-
-              return !id(resync_active);
+              return !id(sequence_busy);
           then:
             - script.execute: poll_plug_http
             - script.execute: query_plug_mqtt
-  - interval: 10s
+            - delay: 5s
+            - script.execute: update_confirmed
+  - interval: ${sanity_interval}
     then:
-      - if:
-          condition:
-            lambda: |-
-              return !id(resync_active);
-          then:
-            - script.execute: evaluate_plug
+      - script.execute: sanity_check
