@@ -378,6 +378,8 @@ script:
           capture_response: true
           on_response:
             - lambda: |-
+                ESP_LOGI("plug", "HTTP energy raw body (%d bytes): %s", body.length(),
+                         body.substr(0, 300).c_str());
                 size_t pos = body.find("\"POWER\":");
                 if (pos != std::string::npos) {
                   pos += 8;
