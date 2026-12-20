@@ -83,10 +83,10 @@ The Tasmota smart plug is **read-only**: the ESP is powered through the sauna, s
 the firmware never sends plug power commands and never power cycles the plug. It
 only reads power draw (watts) to verify that button presses took effect.
 
-- **Two read paths, failover:** watts come from the Tasmota `ENERGY` report over
-  MQTT (with an active `Energy` query every 15 s) and from HTTP
-  (`http://<plug-ip>/cm?cmnd=Energy` every 15 s). HTTP is primary; MQTT is the
-  failover source.
+- **Two read paths, failover:** watts come from Tasmota `Status 8` over MQTT
+  (active query every 15 s, replies on `.../STATUS`, plus passive `ENERGY`
+  reports) and from HTTP (`http://<plug-ip>/cm?cmnd=Status%208` every 15 s).
+  HTTP is primary; MQTT is the failover source.
 - **Thresholds (substitutions):** <1 W = OFF, <20 W = POWERED, ≥200 W = HEATING,
   20–200 W = indeterminate (checks are skipped for indeterminate/unknown readings).
 
@@ -121,9 +121,12 @@ All plug/threshold values live in the `substitutions` block near the top of
 `esphome/sauna-controller.yaml`:
 
 - `plug_http_ip` — Tasmota plug IP address
-- `plug_mqtt_energy_topic` — full MQTT stat topic, e.g. `tasmota/sauna_plug/ENERGY`
-- `plug_mqtt_energy_command_topic` — full MQTT command topic for queries, e.g.
-  `cmnd/sauna_plug/Energy`
+- `plug_mqtt_energy_topic` — full MQTT stat topic for energy reports, e.g.
+  `tasmota/sauna_plug/ENERGY`
+- `plug_mqtt_status_topic` — full MQTT stat topic for Status 8 replies, e.g.
+  `tasmota/sauna_plug/STATUS`
+- `plug_mqtt_status_command_topic` — full MQTT command topic for Status 8
+  queries, e.g. `cmnd/sauna_plug/Status`
 - `mqtt_broker` — MQTT broker address
 - `plug_off_max_watts`, `plug_powered_max_watts`, `plug_heating_min_watts` — power
   thresholds (defaults 1 / 20 / 200 W)
@@ -167,4 +170,4 @@ Add the view through Home Assistant's raw configuration editor.
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
 - `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
-  2026.12.1 (RAM 43.0%, Flash 50.8%).
+  2026.12.1 (RAM 43.2%, Flash 50.9%).
