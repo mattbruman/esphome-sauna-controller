@@ -203,15 +203,19 @@ Install:
    (Settings → Dashboards → your dashboard → Resources).
 3. Add a card with `type: custom:sauna-card` (see `sauna-card-example.yaml`).
 
-Card options:
+Card options (all editable in the visual editor via the card's gear icon):
 
-- **Resize:** set `aspect_ratio` (width/height, e.g. `1.5` for landscape) to override
-  the image aspect, or `height` (e.g. `400px`) for a fixed CSS height. Without these,
-  the card scales with its width and the image aspect ratio.
-- **Check entities:** set `debug: true` to list every configured entity and its state
-  below the card; missing entities show `NOT FOUND`. Button clicks and `button.press`
-  errors are also logged to the browser console. The Start button stays enabled unless
-  the powered entity is explicitly `off`, so you can test the clicks.
+- **Entities:** entity pickers for temperature, set point, running/powered binary
+  sensors, plug state, and the Heat Now / Power / Start buttons.
+- **Resize:** `aspect_ratio` (width/height, e.g. `1.5` for landscape) overrides the
+  image aspect, or `height` (e.g. `400px`) sets a fixed CSS height with letterboxing.
+- **Display:** `temp_unit` (`auto`/`C` convert the °C sensor to °F, `F` means the
+  sensor is already °F), `temp_decimals`, `show_labels`, overlay positions
+  `temp_y` / `set_y` / `buttons_y` (% of image height), and button labels.
+- **Glow:** `show_glow`, `heating_color`, `cooling_color`, `glow_opacity`.
+- **Check entities:** `debug: true` lists every configured entity and its state below
+  the card; missing entities show `NOT FOUND`. Button clicks and `button.press`
+  errors are also logged to the browser console.
 
 ## Verification
 

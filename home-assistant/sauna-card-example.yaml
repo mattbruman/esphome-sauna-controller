@@ -1,11 +1,24 @@
 # Add sauna-card.js as a JavaScript Module resource, then use this card.
+# Use the visual editor (gear icon on the card) to pick entities and adjust options.
 type: custom:sauna-card
-# Resize options:
+# Optional YAML equivalents:
 # aspect_ratio: 1.5     # width/height; overrides the image aspect (1.5 = landscape)
 # height: 400px         # fixed CSS height; the SVG letterboxes inside it
-# Entity check:
 # debug: true           # lists every configured entity and its state below the card
-# Optional entity overrides (defaults shown):
+# temp_unit: auto       # auto/C = convert sensor °C to °F, F = sensor already °F
+# temp_decimals: 1
+# show_labels: true     # show "Now" and "Set" labels
+# temp_y: 44            # current temp position, % of image height
+# set_y: 56             # set temp position, % of image height
+# buttons_y: 86         # buttons position, % of image height
+# show_glow: true
+# heating_color: "#ff2a2a"
+# cooling_color: "#2a6cff"
+# glow_opacity: 0.45
+# heat_label: "Heat Now"
+# power_label: "Power"
+# start_label: "Start"
+# Entity overrides (defaults shown):
 # image: /local/sauna.png
 # temp_entity: sensor.sauna_temp
 # setpoint_entity: number.set_temp
