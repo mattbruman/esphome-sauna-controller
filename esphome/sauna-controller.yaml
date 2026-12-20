@@ -361,6 +361,14 @@ script:
           on_error:
             - lambda: |-
                 ESP_LOGW("plug", "HTTP plug poll failed");
+  # Actively ask the Tasmota plug for its state over MQTT. Tasmota answers an
+  # empty POWER command with the current state on the stat topic.
+  - id: query_plug_mqtt
+    mode: single
+    then:
+      - mqtt.publish:
+          topic: "${plug_mqtt_command_topic}"
+          payload: ""
   # Plug power commands go out over BOTH paths (MQTT + HTTP). Both are
   # idempotent, so whichever path is reachable acts as failover.
   - id: plug_power_on
@@ -559,7 +567,7 @@ script:
                             id(resync_cooldown) = millis() + 600000;
 
 interval:
-  - interval: 30s
+  - interval: 15s
     then:
       - if:
           condition:
@@ -567,6 +575,7 @@ interval:
               return !id(resync_active);
           then:
             - script.execute: poll_plug_http
+            - script.execute: query_plug_mqtt
   - interval: 10s
     then:
       - if:

@@ -85,8 +85,9 @@ return the controller to OFF, then restart the sauna normally.
 The controller can verify the sauna's power state against a Tasmota smart plug
 that switches mains power to the heater, and resync automatically on mismatch.
 
-- **Two paths, failover:** state is read over MQTT (`<prefix>/<topic>/POWER`)
-  and HTTP (`http://<plug-ip>/cm?cmnd=Power` every 30 s). Plug commands are sent
+- **Two paths, failover:** state is read over MQTT (active `POWER` query every
+  15 s, reply on `<prefix>/<topic>/POWER`) and HTTP
+  (`http://<plug-ip>/cm?cmnd=Power` every 15 s). Plug commands are sent
   over **both** paths (`cmnd/<topic>/POWER` via MQTT and
   `/cm?cmnd=Power ON|OFF` via HTTP), so either path acts as failover.
 - **Confirmed state only:** a plug state is trusted when it is fresh (< 2 min)
