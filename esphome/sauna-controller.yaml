@@ -8,6 +8,12 @@ esp8266:
   # survive a power loss. Default is RTC memory, which is lost on power loss.
   restore_from_flash: true
 
+# Variables to customize for your setup (Tasmota plug IP, MQTT topic, broker).
+substitutions:
+  plug_http_ip: "192.168.1.50"
+  plug_mqtt_topic: "tasmota_plug"
+  mqtt_broker: "192.168.1.10"
+
 logger:
 
 api:
@@ -40,10 +46,10 @@ web_server:
 # MQTT and HTTP are both configured and act as failover for each other:
 # commands are sent over both paths and the plug state is trusted when either
 # source reports it fresh. If both disagree or neither is reachable, no action
-# is taken. Adjust the plug IP in the http_request URLs below and the MQTT
-# topic (tasmota_plug) in the mqtt text sensor and mqtt.publish actions.
+# is taken. Set plug_http_ip, plug_mqtt_topic and mqtt_broker in the
+# substitutions block above.
 mqtt:
-  broker: !secret mqtt_broker
+  broker: "${mqtt_broker}"
   username: !secret mqtt_username
   password: !secret mqtt_password
 
@@ -293,7 +299,7 @@ text_sensor:
     id: plug_mqtt_power
     name: "Tasmota Plug Power (MQTT)"
     internal: true
-    topic: "stat/tasmota_plug/POWER"
+    topic: "stat/${plug_mqtt_topic}/POWER"
     on_value:
       - lambda: |-
           if (x == "ON") {
@@ -338,7 +344,7 @@ script:
     mode: single
     then:
       - http_request.get:
-          url: "http://192.168.1.50/cm?cmnd=Power"
+          url: "http://${plug_http_ip}/cm?cmnd=Power"
           capture_response: true
           on_response:
             - lambda: |-
@@ -358,10 +364,10 @@ script:
     mode: single
     then:
       - mqtt.publish:
-          topic: "cmnd/tasmota_plug/POWER"
+          topic: "cmnd/${plug_mqtt_topic}/POWER"
           payload: "ON"
       - http_request.get:
-          url: "http://192.168.1.50/cm?cmnd=Power%20ON"
+          url: "http://${plug_http_ip}/cm?cmnd=Power%20ON"
           on_error:
             - lambda: |-
                 ESP_LOGW("plug", "HTTP plug ON command failed");
@@ -369,10 +375,10 @@ script:
     mode: single
     then:
       - mqtt.publish:
-          topic: "cmnd/tasmota_plug/POWER"
+          topic: "cmnd/${plug_mqtt_topic}/POWER"
           payload: "OFF"
       - http_request.get:
-          url: "http://192.168.1.50/cm?cmnd=Power%20OFF"
+          url: "http://${plug_http_ip}/cm?cmnd=Power%20OFF"
           on_error:
             - lambda: |-
                 ESP_LOGW("plug", "HTTP plug OFF command failed");

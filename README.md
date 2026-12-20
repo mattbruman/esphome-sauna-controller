@@ -104,10 +104,9 @@ that switches mains power to the heater, and resync automatically on mismatch.
   during a sequence; a 10 min cooldown follows each attempt; resync aborts if
   the plug state becomes unknown. As requested, a confirmed mismatch **can cut
   mains power to the plug even while the sauna is RUNNING**.
-- **Configuration:** set the plug IP in the three `http_request` URLs and the
-  MQTT topic (`tasmota_plug`) in the `mqtt_subscribe` text sensor and the two
-  `mqtt.publish` actions in `esphome/sauna-controller.yaml`. Add `mqtt_broker`,
-  `mqtt_username` and `mqtt_password` to `secrets.yaml`.
+- **Configuration:** set `plug_http_ip`, `plug_mqtt_topic` and `mqtt_broker` in
+  the `substitutions` block near the top of `esphome/sauna-controller.yaml`.
+  Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 
 ## Home Assistant entities
 
