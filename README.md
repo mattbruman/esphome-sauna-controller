@@ -1,3 +1,110 @@
 # esphome-sauna-controller
 
-ESPHome firmware and Home Assistant dashboard for a shared infrared sauna controller (ESP8266 / ESP-01).
+ESPHome firmware and Home Assistant dashboard for a shared infrared sauna controller
+(ESP8266 / ESP-01). The firmware drives the sauna heater's power and start buttons
+through two relays, enforces a safe power/start sequence, remembers the sauna state
+across power loss, and exposes a web UI plus Home Assistant entities.
+
+## Hardware
+
+- ESP-01 (ESP8266, 1 MB flash)
+- Relay 1 on GPIO5: emulates the heater **power** button (momentary pulse)
+- Relay 2 on GPIO4: emulates the heater **start** button (momentary pulse)
+- DS18B20 temperature sensor on GPIO0 (1-wire bus)
+
+Relays are assumed active HIGH, as in the original configuration. If your relay
+board is active LOW, set `inverted: true` on the two GPIO switches in
+`esphome/sauna-controller.yaml`.
+
+## Firmware setup
+
+1. Copy `esphome/secrets.yaml.example` to `esphome/secrets.yaml` and fill in real
+   values (WiFi, API encryption key, OTA password, web UI password, fallback AP
+   password). `secrets.yaml` is gitignored — never commit it.
+2. Build and flash:
+
+   ```bash
+   esphome compile esphome/sauna-controller.yaml
+   ```
+
+   The config targets ESPHome 2026.12.1 (the temperature sensor uses the current
+   `one_wire` + `dallas_temp` components; older ESPHome releases still use `dallas`).
+3. Open the device web UI at `http://sauna-controller.local` (user `admin`,
+   password from `secrets.yaml`). It provides the Power/Start buttons, Set Temp
+   input, and live temperature/state readouts.
+
+## Operation and interlocks
+
+State machine:
+
+| Current state | Action        | Next state |
+|---------------|---------------|------------|
+| OFF           | Power press   | POWERED    |
+| POWERED       | Start press   | RUNNING    |
+| POWERED       | Power press   | OFF        |
+| RUNNING       | Power press   | OFF        |
+
+Startup is therefore: one power press, then one start press. Shutdown is always a
+single power press.
+
+Interlocks:
+
+- **Start is rejected when the sauna is OFF** (power must be pressed first) and
+  **when it is already RUNNING**.
+- A busy flag blocks any new command while a relay pulse sequence is in progress,
+  so power/start pulses can never overlap.
+- Relay pulses are 500 ms; both relay GPIOs are `internal`, so only the intentional
+  Power/Start buttons are exposed in the web UI and Home Assistant.
+
+## Remembering state across power loss
+
+- `esp8266.restore_from_flash: true` plus `storage: flash` on the `sauna_powered`
+  and `sauna_running` globals persist the state to flash within 250 ms of any
+  change and restore it on boot (the ESP8266 default is RTC memory, which is lost
+  on power loss).
+- The **Set Temp** number is also restored from flash.
+
+Important: after a power loss the restored state is the **last known** state, not a
+verified heater state. If the heater itself lost power, press **Power** once to
+return the controller to OFF, then restart the sauna normally.
+
+## Set Temp and Temp Reached
+
+- **Set Temp** (`number.set_temp`, 40–100 °C, default 80) is editable in the device
+  web UI and in Home Assistant. It is only a threshold value.
+- **Temp Reached** (`binary_sensor.temp_reached`) turns on when the sauna is
+  RUNNING and the measured temperature is greater than or equal to the set point.
+  Use it for your Home Assistant automations (notifications, heater control, ...).
+
+## Home Assistant entities
+
+| Entity | Purpose |
+|--------|---------|
+| `button.sauna_power` | Press to toggle power (on/off) |
+| `button.sauna_start` | Press to start (interlocked) |
+| `number.set_temp` | Set point for Temp Reached |
+| `sensor.sauna_temp` | Sauna temperature |
+| `binary_sensor.sauna_powered` | Power state |
+| `binary_sensor.sauna_running` | Running state |
+| `binary_sensor.temp_reached` | Set point reached |
+| `text_sensor.sauna_state` | OFF / POWERED / RUNNING |
+
+Entity IDs assume the names above; if your Home Assistant prefixes them with the
+device name, adjust the IDs in the dashboard file.
+
+## Graphical dashboard
+
+`home-assistant/sauna-dashboard.yaml` is a Lovelace view with:
+
+- a graphical sauna card (state badge, temperature, animated heating, progress
+  toward the set point, power/heat indicators) — requires **HACS -> button-card**;
+- an entities card with the Power/Start buttons, Set Temp and Temp Reached, which
+  works without any custom card.
+
+Add the view through Home Assistant's raw configuration editor.
+
+## Verification
+
+- `esphome config esphome/sauna-controller.yaml` — valid.
+- `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
+  2026.12.1 (RAM 38.5%, Flash 45.5%).
