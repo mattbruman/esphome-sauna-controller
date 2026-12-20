@@ -210,11 +210,7 @@ Pick a theme in the visual editor or set `theme:` in YAML. Available themes:
 `default`, `cyberpunk`, `lcars`, `pipboy`, `pipboy_amber`, `matrix`, `tron`,
 `nostromo`, `synthwave`, `hal`, `bttf` (Back to the Future). Each theme uses a
 matching recolored sauna image from `home-assistant/www/themes/` plus matching
-card background, text, button colors, glow colors, and font. The themed images
-also include stylized figures and props: Neo with digital rain (matrix), Doc
-Brown with a flux capacitor (bttf), LCARS panels, Pip-Boy device, Tron glow suit,
-Nostromo crew + xenomorph, Synthwave palms/sunset, HAL eye, and Cyberpunk neon
-signage. These are stylized vector additions, not photorealistic characters.
+card background, text, button colors, glow colors, and font.
 
 Card options (all editable in the visual editor via the card's gear icon):
 
