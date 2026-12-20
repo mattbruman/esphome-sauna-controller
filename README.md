@@ -77,6 +77,15 @@ Important: after a power loss the restored state is the **last known** state, no
 verified heater state. The post-press and sanity checks below help detect when
 reality and the controller state diverge.
 
+## Set Temp and Temp Reached
+
+- **Set Temp** (`number.set_temp`, 104–212 °F, default 176 °F = 80 °C) is editable
+  in the device web UI and in Home Assistant. On boot, a previously restored °C
+  value (≤100) is converted to °F automatically.
+- **Temp Reached** (`binary_sensor.temp_reached`) turns on when the sauna is
+  RUNNING and the measured temperature (converted to °F) is greater than or equal
+  to the set point. Use it for your Home Assistant automations.
+
 ## Tasmota plug monitoring (read-only)
 
 The Tasmota smart plug is **read-only**: the ESP is powered through the sauna, so
@@ -152,7 +161,7 @@ Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 | `button.heat_now` | One-click heat: power on + start |
 | `button.sauna_power` | Press to toggle power (on/off) |
 | `button.sauna_start` | Press to start (interlocked) |
-| `number.set_temp` | Set point for Temp Reached |
+| `number.set_temp` | Set point for Temp Reached (°F) |
 | `sensor.sauna_temp` | Sauna temperature |
 | `binary_sensor.sauna_powered` | Power state |
 | `binary_sensor.sauna_running` | Running state |
@@ -179,4 +188,4 @@ Add the view through Home Assistant's raw configuration editor.
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
 - `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
-  2026.12.1 (RAM 43.6%, Flash 51.1%).
+  2026.12.1 (RAM 43.7%, Flash 51.2%).

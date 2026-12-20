@@ -1,6 +1,21 @@
 esphome:
   name: sauna-controller
   friendly_name: Sauna Controller
+  # One-time migration: values restored from the old °C set point are converted
+  # to °F (any value <=100 is treated as °C; °F values are >=104).
+  on_boot:
+    priority: 800
+    then:
+      - delay: 1s
+      - if:
+          condition:
+            lambda: |-
+              return id(set_temp).state <= 100;
+          then:
+            - number.set:
+                id: set_temp
+                value: !lambda |-
+                  return id(set_temp).state * 9.0 / 5.0 + 32.0;
 
 esp8266:
   board: d1_mini
@@ -259,14 +274,14 @@ number:
     id: set_temp
     name: "Set Temp"
     icon: mdi:thermometer-water
-    min_value: 40
-    max_value: 100
+    min_value: 104
+    max_value: 212
     step: 1
-    unit_of_measurement: "°C"
+    unit_of_measurement: "°F"
     mode: box
     optimistic: true
     restore_value: true
-    initial_value: 80
+    initial_value: 176
 
 binary_sensor:
   - platform: template
@@ -292,7 +307,9 @@ binary_sensor:
       if (isnan(t)) {
         return false;
       }
-      return id(sauna_running) && (t >= id(set_temp).state);
+      // Sauna temperature sensor is °C; set point is °F.
+      float t_f = t * 9.0 / 5.0 + 32.0;
+      return id(sauna_running) && (t_f >= id(set_temp).state);
   # On when the plug power draw matches the controller state: HEATING (>=200 W)
   # while running, >0-<200 W while powered, 0 W while off.
   - platform: template
