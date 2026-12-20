@@ -10,7 +10,7 @@ esp8266:
 
 # Variables to customize for your setup. MQTT topics are the FULL topics.
 substitutions:
-  plug_http_ip: "192.168.1.50"
+  plug_http_ip: "192.168.1.120"
   plug_mqtt_energy_topic: "tasmota/sauna_plug/ENERGY"
   plug_mqtt_status_topic: "tasmota/sauna_plug/STATUS"
   plug_mqtt_status_command_topic: "cmnd/sauna_plug/Status"
@@ -30,7 +30,7 @@ logger:
 
 api:
   encryption:
-    key: !secret api_encryption_key
+    key: !secret sauna_controller__encryption_key
 
 ota:
   - platform: esphome
@@ -42,7 +42,7 @@ wifi:
 
   ap:
     ssid: "Sauna-Controller"
-    password: !secret sauna_ap_password
+    password: !secret sauna_controller__ap_password
 
 captive_portal:
 
@@ -51,7 +51,7 @@ web_server:
   version: 3
   auth:
     username: admin
-    password: !secret webui_password
+    password: !secret web_server_password
     type: digest
 
 # Tasmota smart plug is READ-ONLY: the ESP is powered through the sauna, so
@@ -86,7 +86,7 @@ globals:
     restore_value: true
     storage: flash
     update_interval: 250ms
-  # Guards relay pulses, verification, reset and sanity sequences.
+  # Guards relay pulses, verification, correction and sanity sequences.
   - id: sequence_busy
     type: bool
     initial_value: "false"
@@ -111,15 +111,16 @@ globals:
   - id: plug_inferred_state
     type: int
     initial_value: "-1"
-  # Verification expectation set by the button that was pressed.
-  - id: verify_expect_heating
-    type: bool
-    initial_value: "false"
+  # State the last button press was trying to reach:
+  # 0 = OFF, 1 = POWERED, 2 = HEATING/RUNNING.
+  - id: verify_expected
+    type: int
+    initial_value: "1"
   # Temperature-trend sanity check state.
   - id: last_sanity_temp
     type: float
     initial_value: "-1"
-  # 0 = none, 1 = power cycle + reheat, 2 = power cycle only.
+  # 0 = none, 1 = reheat (expect HEATING), 2 = power cycle (expect OFF).
   - id: sanity_action
     type: int
     initial_value: "0"
@@ -154,6 +155,8 @@ button:
               return !id(sequence_busy);
           then:
             - lambda: |-
+                // Remember the direction: powered -> OFF, off -> POWERED.
+                id(verify_expected) = id(sauna_powered) ? 0 : 1;
                 id(sequence_busy) = true;
             - switch.turn_on: relay_power
             - delay: 500ms
@@ -167,9 +170,6 @@ button:
                 ESP_LOGI("sauna", "Power toggled. Powered: %s, Running: %s",
                          id(sauna_powered) ? "yes" : "no",
                          id(sauna_running) ? "yes" : "no");
-            # Safety check: a power press should leave 1-<200 W draw.
-            - lambda: |-
-                id(verify_expect_heating) = false;
             - script.execute: verify_after_button
           else:
             - lambda: |-
@@ -187,6 +187,7 @@ button:
               return !id(sequence_busy) && id(sauna_powered) && !id(sauna_running);
           then:
             - lambda: |-
+                id(verify_expected) = 2;
                 id(sequence_busy) = true;
             - switch.turn_on: relay_start
             - delay: 500ms
@@ -195,9 +196,6 @@ button:
                 id(sauna_running) = true;
                 id(sequence_busy) = false;
                 ESP_LOGI("sauna", "Start pressed. Sauna is running");
-            # Safety check: a start press should lead to >=200 W heating.
-            - lambda: |-
-                id(verify_expect_heating) = true;
             - script.execute: verify_after_button
           else:
             - lambda: |-
@@ -221,6 +219,7 @@ button:
               return !id(sequence_busy) && !id(sauna_running);
           then:
             - lambda: |-
+                id(verify_expected) = 2;
                 id(sequence_busy) = true;
             - if:
                 condition:
@@ -240,8 +239,6 @@ button:
                 id(sauna_running) = true;
                 id(sequence_busy) = false;
                 ESP_LOGI("sauna", "Heat Now: sauna is running");
-            - lambda: |-
-                id(verify_expect_heating) = true;
             - script.execute: verify_after_button
           else:
             - lambda: |-
@@ -400,7 +397,7 @@ script:
           capture_response: true
           on_response:
             - lambda: |-
-                ESP_LOGI("plug", "HTTP energy raw body (%d bytes): %s", body.length(),
+                ESP_LOGI("plug", "HTTP status raw body (%d bytes): %s", body.length(),
                          body.substr(0, 300).c_str());
                 size_t pos = body.find("\"Power\":");
                 if (pos == std::string::npos) {
@@ -410,13 +407,13 @@ script:
                   pos += 8;
                   id(plug_http_watts) = (float) atof(body.c_str() + pos);
                   id(plug_http_seen) = millis();
-                  ESP_LOGI("plug", "HTTP energy: %.1f W", id(plug_http_watts));
+                  ESP_LOGI("plug", "HTTP power: %.1f W", id(plug_http_watts));
                 } else {
                   ESP_LOGW("plug", "HTTP status response missing Power field");
                 }
           on_error:
             - lambda: |-
-                ESP_LOGW("plug", "HTTP energy poll failed");
+                ESP_LOGW("plug", "HTTP status poll failed");
   # Actively ask the Tasmota plug for a Status 8 report over MQTT. The reply
   # arrives on the STATUS stat topic and contains ENERGY.Power (watts).
   - id: query_plug_mqtt
@@ -461,8 +458,9 @@ script:
             }
           }
           id(plug_inferred_state) = state;
-  # Safety check after a button press. Power presses should leave 1-<200 W;
-  # start/heat presses should reach >=200 W. On failure run the reset sequence.
+  # Safety check after a button press. The expected end state was recorded in
+  # verify_expected: OFF (not heating), POWERED (1-<200 W), HEATING (>=200 W).
+  # On mismatch run correct_sequence, which never reverses a power-OFF request.
   - id: verify_after_button
     mode: single
     then:
@@ -493,54 +491,184 @@ script:
                   - if:
                       condition:
                         lambda: |-
-                          if (id(verify_expect_heating)) {
-                            return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                          float w = id(plug_confirmed_watts);
+                          if (id(verify_expected) == 0) {
+                            return w < ${plug_heating_min_watts};
                           }
-                          return id(plug_confirmed_watts) > ${plug_off_max_watts} &&
-                                 id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                          if (id(verify_expected) == 1) {
+                            return w > ${plug_off_max_watts} && w < ${plug_heating_min_watts};
+                          }
+                          return w >= ${plug_heating_min_watts};
                       then:
                         - lambda: |-
                             ESP_LOGI("plug", "Verify OK: %.1f W", id(plug_confirmed_watts));
                             id(sequence_busy) = false;
                       else:
                         - lambda: |-
-                            ESP_LOGW("plug", "Verify FAILED: got %.1f W", id(plug_confirmed_watts));
-                        - script.execute: reset_sequence
-  # Reset after a failed check: cycle the Sauna Power relay once (the plug is
-  # never switched), then confirm the draw is back to 1-<200 W.
-  - id: reset_sequence
+                            ESP_LOGW("plug", "Verify FAILED: expected state %d, got %.1f W",
+                                     id(verify_expected), id(plug_confirmed_watts));
+                        - script.execute: correct_sequence
+  # Action-aware correction after a failed check. The plug is never switched;
+  # only the Sauna Power relay is pulsed, and the controller state is set to
+  # match the user's requested end state (never toggled back on after OFF).
+  - id: correct_sequence
     mode: single
     then:
-      - lambda: |-
-          ESP_LOGW("plug", "Reset: cycling Sauna Power relay");
-      - switch.turn_on: relay_power
-      - delay: 500ms
-      - switch.turn_off: relay_power
-      - lambda: |-
-          id(sauna_powered) = !id(sauna_powered);
-          id(sauna_running) = false;
-      - delay: ${verify_delay}
-      - script.execute: poll_plug_http
-      - script.execute: query_plug_mqtt
-      - delay: 5s
-      - script.execute: update_confirmed
       - if:
           condition:
             lambda: |-
-              return id(plug_confirmed_watts) > ${plug_off_max_watts} &&
-                     id(plug_confirmed_watts) < ${plug_heating_min_watts};
+              return id(plug_confirmed_watts) < 0;
           then:
             - lambda: |-
-                ESP_LOGI("plug", "Reset OK: %.1f W (powered, not heating)", id(plug_confirmed_watts));
+                ESP_LOGW("plug", "Correct skipped: power unknown");
           else:
-            - lambda: |-
-                ESP_LOGW("plug", "Reset FAILED: expected 1-<200 W, got %.1f W", id(plug_confirmed_watts));
+            - if:
+                condition:
+                  lambda: |-
+                    return id(verify_expected) == 0;
+                then:
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                      then:
+                        - lambda: |-
+                            ESP_LOGW("plug", "Correct OFF: still heating, cycling power relay");
+                        - switch.turn_on: relay_power
+                        - delay: 500ms
+                        - switch.turn_off: relay_power
+                        - lambda: |-
+                            id(sauna_powered) = false;
+                            id(sauna_running) = false;
+                        - delay: ${verify_delay}
+                        - script.execute: poll_plug_http
+                        - script.execute: query_plug_mqtt
+                        - delay: 5s
+                        - script.execute: update_confirmed
+                        - if:
+                            condition:
+                              lambda: |-
+                                return id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                            then:
+                              - lambda: |-
+                                  ESP_LOGI("plug", "Correct OFF OK: %.1f W", id(plug_confirmed_watts));
+                            else:
+                              - lambda: |-
+                                  ESP_LOGW("plug", "Correct OFF FAILED: still %.1f W", id(plug_confirmed_watts));
+                      else:
+                        - lambda: |-
+                            id(sauna_powered) = false;
+                            id(sauna_running) = false;
+                            ESP_LOGI("plug", "Correct OFF OK: %.1f W", id(plug_confirmed_watts));
+            - if:
+                condition:
+                  lambda: |-
+                    return id(verify_expected) == 1;
+                then:
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(plug_confirmed_watts) <= ${plug_off_max_watts};
+                      then:
+                        - lambda: |-
+                            ESP_LOGW("plug", "Correct POWERED: still off, cycling power relay");
+                        - switch.turn_on: relay_power
+                        - delay: 500ms
+                        - switch.turn_off: relay_power
+                        - lambda: |-
+                            id(sauna_powered) = true;
+                            id(sauna_running) = false;
+                        - delay: ${verify_delay}
+                        - script.execute: poll_plug_http
+                        - script.execute: query_plug_mqtt
+                        - delay: 5s
+                        - script.execute: update_confirmed
+                        - if:
+                            condition:
+                              lambda: |-
+                                return id(plug_confirmed_watts) > ${plug_off_max_watts} &&
+                                       id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                            then:
+                              - lambda: |-
+                                  ESP_LOGI("plug", "Correct POWERED OK: %.1f W", id(plug_confirmed_watts));
+                            else:
+                              - lambda: |-
+                                  ESP_LOGW("plug", "Correct POWERED FAILED: %.1f W", id(plug_confirmed_watts));
+                      else:
+                        - if:
+                            condition:
+                              lambda: |-
+                                return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                            then:
+                              - lambda: |-
+                                  id(sauna_powered) = true;
+                                  id(sauna_running) = true;
+                                  ESP_LOGI("plug", "Correct POWERED: heating detected, marked RUNNING");
+                            else:
+                              - lambda: |-
+                                  id(sauna_powered) = true;
+                                  id(sauna_running) = false;
+                                  ESP_LOGI("plug", "Correct POWERED OK: %.1f W", id(plug_confirmed_watts));
+            - if:
+                condition:
+                  lambda: |-
+                    return id(verify_expected) == 2;
+                then:
+                  - if:
+                      condition:
+                        lambda: |-
+                          return id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                      then:
+                        - lambda: |-
+                            ESP_LOGW("plug", "Correct HEATING: not heating, power cycle + heat trigger");
+                        - switch.turn_on: relay_power
+                        - delay: 500ms
+                        - switch.turn_off: relay_power
+                        - lambda: |-
+                            id(sauna_powered) = !id(sauna_powered);
+                            id(sauna_running) = false;
+                        - delay: 1s
+                        - if:
+                            condition:
+                              lambda: |-
+                                return !id(sauna_powered);
+                            then:
+                              - switch.turn_on: relay_power
+                              - delay: 500ms
+                              - switch.turn_off: relay_power
+                              - delay: 1s
+                              - lambda: |-
+                                  id(sauna_powered) = true;
+                        - switch.turn_on: relay_start
+                        - delay: 500ms
+                        - switch.turn_off: relay_start
+                        - lambda: |-
+                            id(sauna_running) = true;
+                        - delay: ${verify_delay}
+                        - script.execute: poll_plug_http
+                        - script.execute: query_plug_mqtt
+                        - delay: 5s
+                        - script.execute: update_confirmed
+                        - if:
+                            condition:
+                              lambda: |-
+                                return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                            then:
+                              - lambda: |-
+                                  ESP_LOGI("plug", "Correct HEATING OK: %.1f W", id(plug_confirmed_watts));
+                            else:
+                              - lambda: |-
+                                  ESP_LOGW("plug", "Correct HEATING FAILED: %.1f W", id(plug_confirmed_watts));
+                      else:
+                        - lambda: |-
+                            id(sauna_powered) = true;
+                            id(sauna_running) = true;
+                            ESP_LOGI("plug", "Correct HEATING OK: %.1f W", id(plug_confirmed_watts));
       - lambda: |-
           id(sequence_busy) = false;
   # Periodic sanity check using the sauna temperature trend. While RUNNING the
-  # temperature should rise; otherwise it should fall. On a wrong trend, cycle
-  # the power relay, and if heat was expected also trigger the heating cycle
-  # again.
+  # temperature should rise; otherwise it should fall. On a wrong trend, run
+  # correct_sequence for OFF (power cycle) or HEATING (power cycle + reheat).
   - id: sanity_check
     mode: single
     then:
@@ -582,40 +710,21 @@ script:
                         lambda: |-
                           return id(sanity_action) != 0;
                       then:
-                        - switch.turn_on: relay_power
-                        - delay: 500ms
-                        - switch.turn_off: relay_power
                         - lambda: |-
-                            id(sauna_powered) = !id(sauna_powered);
-                            id(sauna_running) = false;
-                        - if:
-                            condition:
-                              lambda: |-
-                                return id(sanity_action) == 1;
-                            then:
-                              - delay: 1s
-                              - if:
-                                  condition:
-                                    lambda: |-
-                                      return !id(sauna_powered);
-                                  then:
-                                    - switch.turn_on: relay_power
-                                    - delay: 500ms
-                                    - switch.turn_off: relay_power
-                                    - delay: 1s
-                                    - lambda: |-
-                                        id(sauna_powered) = true;
-                              - switch.turn_on: relay_start
-                              - delay: 500ms
-                              - switch.turn_off: relay_start
-                              - lambda: |-
-                                  id(sauna_running) = true;
+                            if (id(sanity_action) == 1) {
+                              id(verify_expected) = 2;
+                            } else {
+                              id(verify_expected) = 0;
+                            }
+                            id(sanity_action) = 0;
+                        - script.execute: correct_sequence
+                      else:
+                        - lambda: |-
+                            id(sequence_busy) = false;
                 else:
                   - lambda: |-
                       ESP_LOGW("sanity", "Sanity skipped: no temperature");
-            - lambda: |-
-                id(sanity_action) = 0;
-                id(sequence_busy) = false;
+                      id(sequence_busy) = false;
 
 interval:
   - interval: 15s

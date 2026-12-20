@@ -98,9 +98,16 @@ and checks the result:
 - Power ON or OFF → expect **1–<200 W** (plug stays on, heater not heating).
 - Start or Heat Now → expect **≥200 W** (heating).
 
-If the reading does not match, the press did not take and the **reset sequence**
-runs: cycle the Sauna Power relay once, then confirm the draw is back to
-**1–<200 W**. The plug itself is never touched.
+If the reading does not match, an **action-aware correction** runs. The plug is
+never touched; only the Sauna Power relay is pulsed, and the controller state is
+set to the requested end state (a power-OFF is never toggled back on):
+
+- **Power OFF** → expect not heating (<200 W). If still heating, cycle the power
+  relay once, keep the controller **OFF**, and re-check.
+- **Power ON** → expect 1–<200 W. If still off, cycle the power relay and set
+  **POWERED**; if heating is detected, mark **RUNNING**.
+- **Start / Heat Now** → expect ≥200 W. If not heating, do a power cycle plus
+  heat trigger again and re-check ≥200 W.
 
 ### 5-minute temperature-trend sanity check
 
@@ -170,4 +177,4 @@ Add the view through Home Assistant's raw configuration editor.
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
 - `esphome compile esphome/sauna-controller.yaml` — successful with ESPHome
-  2026.12.1 (RAM 43.2%, Flash 50.9%).
+  2026.12.1 (RAM 43.6%, Flash 51.1%).
