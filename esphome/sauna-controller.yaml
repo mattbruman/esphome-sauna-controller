@@ -116,6 +116,10 @@ globals:
   - id: verify_expected
     type: int
     initial_value: "1"
+  # Power draw before a verification/correction, for rise/fall checks.
+  - id: verify_before_watts
+    type: float
+    initial_value: "-1"
   # Temperature-trend sanity check state.
   - id: last_sanity_temp
     type: float
@@ -303,7 +307,7 @@ binary_sensor:
       if (id(sauna_running)) {
         return w >= ${plug_heating_min_watts};
       }
-      return w > ${plug_off_max_watts} && w < ${plug_heating_min_watts};
+      return w < ${plug_heating_min_watts};
 
 text_sensor:
   - platform: template
@@ -354,22 +358,24 @@ text_sensor:
             id(plug_mqtt_seen) = millis();
             ESP_LOGI("plug", "MQTT status: %.1f W", id(plug_mqtt_watts));
           }
-  # Inferred sauna state from confirmed plug power draw.
+  # HEATING when confirmed draw is >=200 W; otherwise follows the controller's
+  # OFF/POWERED state. UNKNOWN while RUNNING without confirmed heating.
   - platform: template
     id: plug_state
     name: "Plug State"
     update_interval: 1s
     lambda: |-
-      if (id(plug_inferred_state) == 0) {
-        return std::string("OFF");
-      }
-      if (id(plug_inferred_state) == 1) {
-        return std::string("POWERED");
-      }
-      if (id(plug_inferred_state) == 2) {
+      float w = id(plug_confirmed_watts);
+      if (w >= ${plug_heating_min_watts}) {
         return std::string("HEATING");
       }
-      return std::string("UNKNOWN");
+      if (id(sauna_running)) {
+        return std::string("UNKNOWN");
+      }
+      if (id(sauna_powered)) {
+        return std::string("POWERED");
+      }
+      return std::string("OFF");
 
 one_wire:
   - platform: gpio
@@ -474,6 +480,7 @@ script:
           else:
             - lambda: |-
                 id(sequence_busy) = true;
+                id(verify_before_watts) = id(plug_confirmed_watts);
             - delay: ${verify_delay}
             - script.execute: poll_plug_http
             - script.execute: query_plug_mqtt
@@ -492,16 +499,31 @@ script:
                       condition:
                         lambda: |-
                           float w = id(plug_confirmed_watts);
+                          float before = id(verify_before_watts);
                           if (id(verify_expected) == 0) {
-                            return w < ${plug_heating_min_watts};
+                            // OFF: not heating now, or draw falling (shutdown in progress)
+                            return w < ${plug_heating_min_watts} || (before >= 0 && w < before);
                           }
                           if (id(verify_expected) == 1) {
-                            return w > ${plug_off_max_watts} && w < ${plug_heating_min_watts};
+                            // POWERED: no longer off (heating is also acceptable)
+                            return w > ${plug_off_max_watts};
                           }
-                          return w >= ${plug_heating_min_watts};
+                          // HEATING: heating now, or draw rising (warm-up in progress)
+                          return w >= ${plug_heating_min_watts} || (before >= 0 && w > before);
                       then:
                         - lambda: |-
-                            ESP_LOGI("plug", "Verify OK: %.1f W", id(plug_confirmed_watts));
+                            float w = id(plug_confirmed_watts);
+                            if (id(verify_expected) == 0) {
+                              id(sauna_powered) = false;
+                              id(sauna_running) = false;
+                            } else if (id(verify_expected) == 1) {
+                              id(sauna_powered) = true;
+                              id(sauna_running) = w >= ${plug_heating_min_watts};
+                            } else {
+                              id(sauna_powered) = true;
+                              id(sauna_running) = true;
+                            }
+                            ESP_LOGI("plug", "Verify OK: %.1f W", w);
                             id(sequence_busy) = false;
                       else:
                         - lambda: |-
@@ -522,6 +544,8 @@ script:
             - lambda: |-
                 ESP_LOGW("plug", "Correct skipped: power unknown");
           else:
+            - lambda: |-
+                id(verify_before_watts) = id(plug_confirmed_watts);
             - if:
                 condition:
                   lambda: |-
@@ -548,7 +572,9 @@ script:
                         - if:
                             condition:
                               lambda: |-
-                                return id(plug_confirmed_watts) < ${plug_heating_min_watts};
+                                float w = id(plug_confirmed_watts);
+                                float before = id(verify_before_watts);
+                                return w < ${plug_heating_min_watts} || (before >= 0 && w < before);
                             then:
                               - lambda: |-
                                   ESP_LOGI("plug", "Correct OFF OK: %.1f W", id(plug_confirmed_watts));
@@ -652,7 +678,9 @@ script:
                         - if:
                             condition:
                               lambda: |-
-                                return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                                float w = id(plug_confirmed_watts);
+                                float before = id(verify_before_watts);
+                                return w >= ${plug_heating_min_watts} || (before >= 0 && w > before);
                             then:
                               - lambda: |-
                                   ESP_LOGI("plug", "Correct HEATING OK: %.1f W", id(plug_confirmed_watts));

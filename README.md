@@ -87,16 +87,19 @@ only reads power draw (watts) to verify that button presses took effect.
   (active query every 15 s, replies on `.../STATUS`, plus passive `ENERGY`
   reports) and from HTTP (`http://<plug-ip>/cm?cmnd=Status%208` every 15 s).
   HTTP is primary; MQTT is the failover source.
-- **Thresholds (substitutions):** <1 W = OFF, <20 W = POWERED, ≥200 W = HEATING,
-  20–200 W = indeterminate (checks are skipped for indeterminate/unknown readings).
+- **Thresholds (substitutions):** ≥200 W = HEATING; lower draws are not heating.
+  Because the ESP draws a small standby current through the sauna (~2 W), OFF vs
+  POWERED at low draw is determined by the controller state, not watts alone.
+  Readings below 1 W are treated as fully off; 20–200 W is indeterminate.
 
 ### Post-press verification and reset
 
 After each button press the controller waits `verify_delay`, re-reads the plug,
 and checks the result:
 
-- Power ON or OFF → expect **1–<200 W** (plug stays on, heater not heating).
-- Start or Heat Now → expect **≥200 W** (heating).
+- Power OFF → expect not heating; a **falling** draw counts as shutdown in progress.
+- Power ON → expect draw above the off threshold (heating is also accepted).
+- Start or Heat Now → expect **≥200 W**, or a **rising** draw during warm-up.
 
 If the reading does not match, an **action-aware correction** runs. The plug is
 never touched; only the Sauna Power relay is pulsed, and the controller state is
@@ -156,7 +159,7 @@ Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 | `binary_sensor.sauna_running` | Running state |
 | `binary_sensor.temp_reached` | Set point reached |
 | `text_sensor.sauna_state` | OFF / POWERED / RUNNING |
-| `text_sensor.plug_state` | Inferred from plug watts: OFF / POWERED / HEATING / UNKNOWN |
+| `text_sensor.plug_state` | HEATING at ≥200 W; otherwise controller OFF/POWERED (UNKNOWN while RUNNING without confirmed heat) |
 | `binary_sensor.plug_in_sync` | Plug draw matches controller expectation |
 
 Entity IDs assume the names above; if your Home Assistant prefixes them with the
