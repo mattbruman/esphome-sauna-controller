@@ -15,9 +15,9 @@ substitutions:
   plug_mqtt_status_topic: "tasmota/sauna_plug/STATUS"
   plug_mqtt_status_command_topic: "cmnd/sauna_plug/Status"
   mqtt_broker: "192.168.1.10"
-  # Power draw thresholds (watts): <1 OFF, <20 POWERED, >=200 HEATING,
+  # Power draw thresholds (watts): 0 OFF, >0 and <20 POWERED, >=200 HEATING,
   # 20-200 indeterminate.
-  plug_off_max_watts: "1"
+  plug_off_max_watts: "0"
   plug_powered_max_watts: "20"
   plug_heating_min_watts: "200"
   # Wait after a button press before verifying the power draw.
@@ -293,8 +293,8 @@ binary_sensor:
         return false;
       }
       return id(sauna_running) && (t >= id(set_temp).state);
-  # On when the plug power draw matches what the controller state expects:
-  # HEATING (>=200 W) while running, 1-<200 W otherwise.
+  # On when the plug power draw matches the controller state: HEATING (>=200 W)
+  # while running, >0-<200 W while powered, 0 W while off.
   - platform: template
     id: plug_in_sync
     name: "Plug In Sync"
@@ -307,7 +307,10 @@ binary_sensor:
       if (id(sauna_running)) {
         return w >= ${plug_heating_min_watts};
       }
-      return w < ${plug_heating_min_watts};
+      if (id(sauna_powered)) {
+        return w > ${plug_off_max_watts} && w < ${plug_heating_min_watts};
+      }
+      return w <= ${plug_off_max_watts};
 
 text_sensor:
   - platform: template
@@ -358,24 +361,27 @@ text_sensor:
             id(plug_mqtt_seen) = millis();
             ESP_LOGI("plug", "MQTT status: %.1f W", id(plug_mqtt_watts));
           }
-  # HEATING when confirmed draw is >=200 W; otherwise follows the controller's
-  # OFF/POWERED state. UNKNOWN while RUNNING without confirmed heating.
+  # Inferred sauna state from confirmed plug power draw: 0 W = OFF,
+  # >0 and <20 W = POWERED, >=200 W = HEATING, 20-200 W = UNKNOWN.
   - platform: template
     id: plug_state
     name: "Plug State"
     update_interval: 1s
     lambda: |-
       float w = id(plug_confirmed_watts);
+      if (w < 0) {
+        return std::string("UNKNOWN");
+      }
+      if (w <= ${plug_off_max_watts}) {
+        return std::string("OFF");
+      }
       if (w >= ${plug_heating_min_watts}) {
         return std::string("HEATING");
       }
-      if (id(sauna_running)) {
-        return std::string("UNKNOWN");
-      }
-      if (id(sauna_powered)) {
+      if (w < ${plug_powered_max_watts}) {
         return std::string("POWERED");
       }
-      return std::string("OFF");
+      return std::string("UNKNOWN");
 
 one_wire:
   - platform: gpio
@@ -455,7 +461,7 @@ script:
           id(plug_confirmed_watts) = confirmed;
           int state = -1;
           if (confirmed >= 0) {
-            if (confirmed < ${plug_off_max_watts}) {
+            if (confirmed <= ${plug_off_max_watts}) {
               state = 0;
             } else if (confirmed >= ${plug_heating_min_watts}) {
               state = 2;
@@ -465,7 +471,7 @@ script:
           }
           id(plug_inferred_state) = state;
   # Safety check after a button press. The expected end state was recorded in
-  # verify_expected: OFF (not heating), POWERED (1-<200 W), HEATING (>=200 W).
+  # verify_expected: OFF (0 W), POWERED (>0-<200 W), HEATING (>=200 W).
   # On mismatch run correct_sequence, which never reverses a power-OFF request.
   - id: verify_after_button
     mode: single
@@ -501,8 +507,8 @@ script:
                           float w = id(plug_confirmed_watts);
                           float before = id(verify_before_watts);
                           if (id(verify_expected) == 0) {
-                            // OFF: not heating now, or draw falling (shutdown in progress)
-                            return w < ${plug_heating_min_watts} || (before >= 0 && w < before);
+                            // OFF: exactly 0 W now, or draw falling (shutdown in progress)
+                            return w <= ${plug_off_max_watts} || (before >= 0 && w < before);
                           }
                           if (id(verify_expected) == 1) {
                             // POWERED: no longer off (heating is also acceptable)
@@ -554,10 +560,10 @@ script:
                   - if:
                       condition:
                         lambda: |-
-                          return id(plug_confirmed_watts) >= ${plug_heating_min_watts};
+                          return id(plug_confirmed_watts) > ${plug_off_max_watts};
                       then:
                         - lambda: |-
-                            ESP_LOGW("plug", "Correct OFF: still heating, cycling power relay");
+                            ESP_LOGW("plug", "Correct OFF: still on, cycling power relay");
                         - switch.turn_on: relay_power
                         - delay: 500ms
                         - switch.turn_off: relay_power
@@ -574,7 +580,7 @@ script:
                               lambda: |-
                                 float w = id(plug_confirmed_watts);
                                 float before = id(verify_before_watts);
-                                return w < ${plug_heating_min_watts} || (before >= 0 && w < before);
+                                return w <= ${plug_off_max_watts} || (before >= 0 && w < before);
                             then:
                               - lambda: |-
                                   ESP_LOGI("plug", "Correct OFF OK: %.1f W", id(plug_confirmed_watts));
