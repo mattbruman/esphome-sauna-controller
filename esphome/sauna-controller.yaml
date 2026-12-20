@@ -1,0 +1,207 @@
+esphome:
+  name: sauna-controller
+  friendly_name: Sauna Controller
+
+esp8266:
+  board: esp01_1m
+  # Store ESPHome preferences (restored globals, set point) in flash so they
+  # survive a power loss. Default is RTC memory, which is lost on power loss.
+  restore_from_flash: true
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+  ap:
+    ssid: "Sauna-Controller"
+    password: !secret sauna_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  auth:
+    username: admin
+    password: !secret webui_password
+    type: digest
+
+globals:
+  # Last known sauna state. Restored from flash on boot, so the controller
+  # remembers POWERED/RUNNING across power loss. Saved to flash within
+  # 250ms of any change.
+  - id: sauna_powered
+    type: bool
+    initial_value: "false"
+    restore_value: true
+    storage: flash
+    update_interval: 250ms
+  - id: sauna_running
+    type: bool
+    initial_value: "false"
+    restore_value: true
+    storage: flash
+    update_interval: 250ms
+  # Not persisted: guards against overlapping relay pulses after a reboot.
+  - id: sequence_busy
+    type: bool
+    initial_value: "false"
+
+switch:
+  # Relay 1 emulates the sauna heater power button (momentary pulse).
+  - platform: gpio
+    id: relay_power
+    name: "Power Relay"
+    pin: GPIO5
+    internal: true
+    restore_mode: ALWAYS_OFF
+  # Relay 2 emulates the sauna heater start button (momentary pulse).
+  - platform: gpio
+    id: relay_start
+    name: "Start Relay"
+    pin: GPIO4
+    internal: true
+    restore_mode: ALWAYS_OFF
+
+button:
+  # Power is a toggle: OFF -> POWERED, POWERED -> OFF, RUNNING -> OFF.
+  # Shutdown is always a single power press.
+  - platform: template
+    id: power_button
+    name: "Sauna Power"
+    icon: mdi:power
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              return !id(sequence_busy);
+          then:
+            - lambda: |-
+                id(sequence_busy) = true;
+            - switch.turn_on: relay_power
+            - delay: 500ms
+            - switch.turn_off: relay_power
+            - lambda: |-
+                id(sauna_powered) = !id(sauna_powered);
+                if (!id(sauna_powered)) {
+                  id(sauna_running) = false;
+                }
+                id(sequence_busy) = false;
+                ESP_LOGI("sauna", "Power toggled. Powered: %s, Running: %s",
+                         id(sauna_powered) ? "yes" : "no",
+                         id(sauna_running) ? "yes" : "no");
+          else:
+            - lambda: |-
+                ESP_LOGW("sauna", "Power press ignored: another sequence is running");
+  # Start is only allowed from POWERED. Interlocks reject start when the
+  # sauna is off or already running.
+  - platform: template
+    id: start_button
+    name: "Sauna Start"
+    icon: mdi:play-circle
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              return !id(sequence_busy) && id(sauna_powered) && !id(sauna_running);
+          then:
+            - lambda: |-
+                id(sequence_busy) = true;
+            - switch.turn_on: relay_start
+            - delay: 500ms
+            - switch.turn_off: relay_start
+            - lambda: |-
+                id(sauna_running) = true;
+                id(sequence_busy) = false;
+                ESP_LOGI("sauna", "Start pressed. Sauna is running");
+          else:
+            - lambda: |-
+                if (id(sequence_busy)) {
+                  ESP_LOGW("sauna", "Start press ignored: another sequence is running");
+                } else if (!id(sauna_powered)) {
+                  ESP_LOGW("sauna", "Start press rejected: sauna is OFF, press power first");
+                } else {
+                  ESP_LOGW("sauna", "Start press rejected: sauna is already running");
+                }
+
+number:
+  # Set point for the temp_reached binary sensor. Optimistic so the web UI and
+  # HA update immediately; restored from flash across power loss.
+  - platform: template
+    id: set_temp
+    name: "Set Temp"
+    icon: mdi:thermometer-water
+    min_value: 40
+    max_value: 100
+    step: 1
+    unit_of_measurement: "°C"
+    mode: box
+    optimistic: true
+    restore_value: true
+    initial_value: 80
+
+binary_sensor:
+  - platform: template
+    id: sauna_powered_sensor
+    name: "Sauna Powered"
+    icon: mdi:power
+    lambda: |-
+      return id(sauna_powered);
+  - platform: template
+    id: sauna_running_sensor
+    name: "Sauna Running"
+    icon: mdi:fire
+    lambda: |-
+      return id(sauna_running);
+  # On only while the sauna is RUNNING and the temperature has reached the
+  # set point. Use this in HA automations (e.g. notify, reduce heater power).
+  - platform: template
+    id: temp_reached
+    name: "Temp Reached"
+    icon: mdi:thermometer-check
+    lambda: |-
+      float t = id(sauna_temp).state;
+      if (isnan(t)) {
+        return false;
+      }
+      return id(sauna_running) && (t >= id(set_temp).state);
+
+text_sensor:
+  - platform: template
+    id: sauna_state
+    name: "Sauna State"
+    update_interval: 1s
+    lambda: |-
+      if (id(sauna_running)) {
+        return std::string("RUNNING");
+      }
+      if (id(sauna_powered)) {
+        return std::string("POWERED");
+      }
+      return std::string("OFF");
+
+one_wire:
+  - platform: gpio
+    pin: GPIO0
+
+sensor:
+  - platform: dallas_temp
+    index: 0
+    id: sauna_temp
+    name: "Sauna Temp"
+    update_interval: 20s
+    filters:
+      - median:
+          window_size: 7
+          send_every: 3
+          send_first_at: 3

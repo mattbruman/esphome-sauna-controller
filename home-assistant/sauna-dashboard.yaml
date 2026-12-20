@@ -1,0 +1,83 @@
+# Home Assistant dashboard view for the sauna controller.
+# Add this view to your Lovelace dashboard (raw configuration editor).
+# The graphical card requires HACS -> button-card (custom:button-card).
+# The entities card further below works without any custom card.
+title: Sauna
+path: sauna
+icon: mdi:sauna
+cards:
+  - type: custom:button-card
+    entity: sensor.sauna_temp
+    show_name: false
+    show_state: false
+    styles:
+      card:
+        - border-radius: 16px
+    customFields:
+      sauna: |
+        [[[
+          const tempState = hass.states['sensor.sauna_temp'];
+          const setpointState = hass.states['number.set_temp'];
+          const powered = hass.states['binary_sensor.sauna_powered'] && hass.states['binary_sensor.sauna_powered'].state === 'on';
+          const running = hass.states['binary_sensor.sauna_running'] && hass.states['binary_sensor.sauna_running'].state === 'on';
+          const reached = hass.states['binary_sensor.temp_reached'] && hass.states['binary_sensor.temp_reached'].state === 'on';
+          const temp = tempState ? parseFloat(tempState.state) : NaN;
+          const setpoint = setpointState ? parseFloat(setpointState.state) : NaN;
+          const hasTemp = !isNaN(temp);
+          const hasSetpoint = !isNaN(setpoint);
+          const state = running ? 'RUNNING' : (powered ? 'POWERED' : 'OFF');
+          const pct = (hasTemp && hasSetpoint && setpoint > 0) ? Math.min(100, Math.max(0, (temp / setpoint) * 100)) : 0;
+          const tempText = hasTemp ? temp.toFixed(1) : '--';
+          const setText = hasSetpoint ? setpoint.toFixed(0) : '--';
+          return html`
+            <style>
+              .sc-wrap { padding: 8px 4px; text-align: center; }
+              .sc-state { display: inline-block; padding: 2px 14px; border-radius: 12px; font-size: 12px; font-weight: 600; letter-spacing: 1px; margin-bottom: 10px; }
+              .sc-state.off { background: #455a64; color: #eceff1; }
+              .sc-state.powered { background: #f9a825; color: #212121; }
+              .sc-state.running { background: #e64a19; color: #ffffff; }
+              .sc-cabin { position: relative; margin: 0 auto 12px; max-width: 260px; padding: 18px 12px 14px; border: 2px solid #8d6e63; border-radius: 12px; background: linear-gradient(180deg, #3e2723 0%, #5d4037 100%); color: #ffcc80; overflow: hidden; }
+              .sc-cabin .sc-temp { font-size: 42px; font-weight: 700; line-height: 1.1; }
+              .sc-cabin .sc-unit { font-size: 13px; opacity: 0.8; }
+              .sc-waves { height: 26px; margin-top: 6px; }
+              .sc-waves span { display: inline-block; width: 6px; height: 20px; margin: 0 5px; border-radius: 3px; background: #ffab40; opacity: 0.15; }
+              .sc-cabin.heating .sc-waves span { animation: sc-heat 1.2s ease-in-out infinite; }
+              .sc-cabin.heating .sc-waves span:nth-child(2) { animation-delay: 0.2s; }
+              .sc-cabin.heating .sc-waves span:nth-child(3) { animation-delay: 0.4s; }
+              .sc-cabin.heating .sc-waves span:nth-child(4) { animation-delay: 0.6s; }
+              @keyframes sc-heat { 0%, 100% { opacity: 0.25; transform: translateY(2px); } 50% { opacity: 1; transform: translateY(-4px); } }
+              .sc-progress { max-width: 260px; height: 10px; margin: 0 auto 6px; border-radius: 5px; background: #cfd8dc; overflow: hidden; }
+              .sc-progress > div { height: 100%; background: linear-gradient(90deg, #ffb74d, #e64a19); }
+              .sc-sub { font-size: 12px; color: #546e7a; margin-bottom: 8px; }
+              .sc-reached { color: #2e7d32; font-weight: 700; }
+              .sc-leds { font-size: 11px; color: #78909c; }
+              .sc-leds span { display: inline-block; margin: 0 6px; padding: 2px 8px; border-radius: 8px; background: #eceff1; }
+              .sc-leds span.on { background: #2e7d32; color: #ffffff; }
+            </style>
+            <div class="sc-wrap">
+              <div class="sc-state ${state.toLowerCase()}">${state}</div>
+              <div class="sc-cabin ${running ? 'heating' : ''}">
+                <div class="sc-temp">${tempText}°</div>
+                <div class="sc-unit">Sauna temperature</div>
+                <div class="sc-waves"><span></span><span></span><span></span><span></span></div>
+              </div>
+              <div class="sc-progress"><div style="width: ${pct}%"></div></div>
+              <div class="sc-sub">Set point: ${setText}°C ${reached ? html`<span class="sc-reached">• TARGET REACHED</span>` : ''}</div>
+              <div class="sc-leds">
+                <span class="${powered ? 'on' : ''}">POWER</span>
+                <span class="${running ? 'on' : ''}">HEAT</span>
+              </div>
+            </div>
+          `;
+        ]]]
+  - type: entities
+    title: Sauna controls
+    entities:
+      - entity: button.sauna_power
+        name: Power (press to toggle on/off)
+      - entity: button.sauna_start
+        name: Start (only works when powered)
+      - entity: number.set_temp
+        name: Set Temp
+      - entity: binary_sensor.temp_reached
+        name: Temp Reached
