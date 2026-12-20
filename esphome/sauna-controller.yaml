@@ -12,7 +12,8 @@ esp8266:
 substitutions:
   plug_http_ip: "192.168.1.50"
   plug_mqtt_energy_topic: "tasmota/sauna_plug/ENERGY"
-  plug_mqtt_energy_command_topic: "cmnd/sauna_plug/Energy"
+  plug_mqtt_status_topic: "tasmota/sauna_plug/STATUS"
+  plug_mqtt_status_command_topic: "cmnd/sauna_plug/Status"
   mqtt_broker: "192.168.1.10"
   # Power draw thresholds (watts): <1 OFF, <20 POWERED, >=200 HEATING,
   # 20-200 indeterminate.
@@ -328,12 +329,33 @@ text_sensor:
     topic: "${plug_mqtt_energy_topic}"
     on_value:
       - lambda: |-
-          size_t pos = x.find("\"POWER\":");
+          size_t pos = x.find("\"Power\":");
+          if (pos == std::string::npos) {
+            pos = x.find("\"POWER\":");
+          }
           if (pos != std::string::npos) {
             pos += 8;
             id(plug_mqtt_watts) = (float) atof(x.c_str() + pos);
             id(plug_mqtt_seen) = millis();
             ESP_LOGI("plug", "MQTT energy: %.1f W", id(plug_mqtt_watts));
+          }
+  # Raw Tasmota Status 8 response over MQTT (internal, used for watts).
+  - platform: mqtt_subscribe
+    id: plug_mqtt_status
+    name: "Tasmota Plug Status (MQTT)"
+    internal: true
+    topic: "${plug_mqtt_status_topic}"
+    on_value:
+      - lambda: |-
+          size_t pos = x.find("\"Power\":");
+          if (pos == std::string::npos) {
+            pos = x.find("\"POWER\":");
+          }
+          if (pos != std::string::npos) {
+            pos += 8;
+            id(plug_mqtt_watts) = (float) atof(x.c_str() + pos);
+            id(plug_mqtt_seen) = millis();
+            ESP_LOGI("plug", "MQTT status: %.1f W", id(plug_mqtt_watts));
           }
   # Inferred sauna state from confirmed plug power draw.
   - platform: template
@@ -369,37 +391,40 @@ sensor:
           send_first_at: 3
 
 script:
-  # Poll the Tasmota plug energy over HTTP and parse the POWER (watts) field.
+  # Poll the Tasmota plug Status 8 over HTTP and parse the Power (watts) field.
   - id: poll_plug_http
     mode: single
     then:
       - http_request.get:
-          url: "http://${plug_http_ip}/cm?cmnd=Energy"
+          url: "http://${plug_http_ip}/cm?cmnd=Status%208"
           capture_response: true
           on_response:
             - lambda: |-
                 ESP_LOGI("plug", "HTTP energy raw body (%d bytes): %s", body.length(),
                          body.substr(0, 300).c_str());
-                size_t pos = body.find("\"POWER\":");
+                size_t pos = body.find("\"Power\":");
+                if (pos == std::string::npos) {
+                  pos = body.find("\"POWER\":");
+                }
                 if (pos != std::string::npos) {
                   pos += 8;
                   id(plug_http_watts) = (float) atof(body.c_str() + pos);
                   id(plug_http_seen) = millis();
                   ESP_LOGI("plug", "HTTP energy: %.1f W", id(plug_http_watts));
                 } else {
-                  ESP_LOGW("plug", "HTTP energy response missing POWER field");
+                  ESP_LOGW("plug", "HTTP status response missing Power field");
                 }
           on_error:
             - lambda: |-
                 ESP_LOGW("plug", "HTTP energy poll failed");
-  # Actively ask the Tasmota plug for an energy report over MQTT. Tasmota
-  # answers an empty Energy command with the report on the stat topic.
+  # Actively ask the Tasmota plug for a Status 8 report over MQTT. The reply
+  # arrives on the STATUS stat topic and contains ENERGY.Power (watts).
   - id: query_plug_mqtt
     mode: single
     then:
       - mqtt.publish:
-          topic: "${plug_mqtt_energy_command_topic}"
-          payload: ""
+          topic: "${plug_mqtt_status_command_topic}"
+          payload: "8"
   # Combine fresh HTTP/MQTT watt readings (HTTP primary, MQTT failover) and
   # infer the sauna state from the power draw thresholds.
   - id: update_confirmed
