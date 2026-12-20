@@ -87,23 +87,25 @@ only reads power draw (watts) to verify that button presses took effect.
   (active query every 15 s, replies on `.../STATUS`, plus passive `ENERGY`
   reports) and from HTTP (`http://<plug-ip>/cm?cmnd=Status%208` every 15 s).
   HTTP is primary; MQTT is the failover source.
-- **Thresholds (substitutions):** <1 W = OFF, <20 W = POWERED, ≥200 W = HEATING,
-  20–200 W = indeterminate (checks are skipped for indeterminate/unknown readings).
+- **Thresholds (substitutions):** only **0 W** counts as OFF; >0 and <20 W =
+  POWERED; ≥200 W = HEATING; 20–200 W = indeterminate.
 
 ### Post-press verification and reset
 
 After each button press the controller waits `verify_delay`, re-reads the plug,
 and checks the result:
 
-- Power ON or OFF → expect **1–<200 W** (plug stays on, heater not heating).
-- Start or Heat Now → expect **≥200 W** (heating).
+- Power OFF → expect **0 W**; a **falling** draw counts as shutdown in progress.
+- Power ON → expect **>0 W and <200 W** (heating is also accepted).
+- Start or Heat Now → expect **≥200 W**, or a **rising** draw during warm-up.
 
 If the reading does not match, an **action-aware correction** runs. The plug is
 never touched; only the Sauna Power relay is pulsed, and the controller state is
 set to the requested end state (a power-OFF is never toggled back on):
 
-- **Power OFF** → expect not heating (<200 W). If still heating, cycle the power
-  relay once, keep the controller **OFF**, and re-check.
+- **Power OFF** → expect **0 W**. If draw is still above 0, cycle the power relay
+  once, keep the controller **OFF**, and re-check (a falling draw is accepted as
+  shutdown in progress).
 - **Power ON** → expect 1–<200 W. If still off, cycle the power relay and set
   **POWERED**; if heating is detected, mark **RUNNING**.
 - **Start / Heat Now** → expect ≥200 W. If not heating, do a power cycle plus
@@ -156,7 +158,7 @@ Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 | `binary_sensor.sauna_running` | Running state |
 | `binary_sensor.temp_reached` | Set point reached |
 | `text_sensor.sauna_state` | OFF / POWERED / RUNNING |
-| `text_sensor.plug_state` | Inferred from plug watts: OFF / POWERED / HEATING / UNKNOWN |
+| `text_sensor.plug_state` | 0 W = OFF, >0–<20 W = POWERED, ≥200 W = HEATING, otherwise UNKNOWN |
 | `binary_sensor.plug_in_sync` | Plug draw matches controller expectation |
 
 Entity IDs assume the names above; if your Home Assistant prefixes them with the
