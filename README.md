@@ -85,9 +85,9 @@ return the controller to OFF, then restart the sauna normally.
 The controller can verify the sauna's power state against a Tasmota smart plug
 that switches mains power to the heater, and resync automatically on mismatch.
 
-- **Two paths, failover:** state is read over MQTT (`stat/tasmota_plug/POWER`)
+- **Two paths, failover:** state is read over MQTT (`<prefix>/<topic>/POWER`)
   and HTTP (`http://<plug-ip>/cm?cmnd=Power` every 30 s). Plug commands are sent
-  over **both** paths (`cmnd/tasmota_plug/POWER` via MQTT and
+  over **both** paths (`cmnd/<topic>/POWER` via MQTT and
   `/cm?cmnd=Power ON|OFF` via HTTP), so either path acts as failover.
 - **Confirmed state only:** a plug state is trusted when it is fresh (< 2 min)
   from at least one source. If MQTT and HTTP disagree, or neither is reachable,
@@ -104,9 +104,12 @@ that switches mains power to the heater, and resync automatically on mismatch.
   during a sequence; a 10 min cooldown follows each attempt; resync aborts if
   the plug state becomes unknown. As requested, a confirmed mismatch **can cut
   mains power to the plug even while the sauna is RUNNING**.
-- **Configuration:** set `plug_http_ip`, `plug_mqtt_topic` and `mqtt_broker` in
-  the `substitutions` block near the top of `esphome/sauna-controller.yaml`.
-  Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
+- **Configuration:** set `plug_http_ip`, `plug_mqtt_state_topic`,
+  `plug_mqtt_command_topic` and `mqtt_broker` in the `substitutions` block near
+  the top of `esphome/sauna-controller.yaml`. The MQTT values are the **full**
+  topics: for a plug with topic `sauna_plug` and the default Tasmota prefix,
+  use `tasmota/sauna_plug/POWER` for state and `cmnd/sauna_plug/POWER` for
+  commands. Add `mqtt_username` and `mqtt_password` to `secrets.yaml`.
 
 ## Home Assistant entities
 

@@ -8,10 +8,13 @@ esp8266:
   # survive a power loss. Default is RTC memory, which is lost on power loss.
   restore_from_flash: true
 
-# Variables to customize for your setup (Tasmota plug IP, MQTT topic, broker).
+# Variables to customize for your setup (Tasmota plug IP, MQTT topics, broker).
+# MQTT topics are the FULL topics: state includes the Tasmota %prefix%
+# (default "tasmota"), commands use the "cmnd" prefix.
 substitutions:
   plug_http_ip: "192.168.1.50"
-  plug_mqtt_topic: "tasmota_plug"
+  plug_mqtt_state_topic: "tasmota/sauna_plug/POWER"
+  plug_mqtt_command_topic: "cmnd/sauna_plug/POWER"
   mqtt_broker: "192.168.1.10"
 
 logger:
@@ -46,8 +49,8 @@ web_server:
 # MQTT and HTTP are both configured and act as failover for each other:
 # commands are sent over both paths and the plug state is trusted when either
 # source reports it fresh. If both disagree or neither is reachable, no action
-# is taken. Set plug_http_ip, plug_mqtt_topic and mqtt_broker in the
-# substitutions block above.
+# is taken. Set plug_http_ip, plug_mqtt_state_topic, plug_mqtt_command_topic
+# and mqtt_broker in the substitutions block above.
 mqtt:
   broker: "${mqtt_broker}"
   username: !secret mqtt_username
@@ -299,7 +302,7 @@ text_sensor:
     id: plug_mqtt_power
     name: "Tasmota Plug Power (MQTT)"
     internal: true
-    topic: "stat/${plug_mqtt_topic}/POWER"
+    topic: "${plug_mqtt_state_topic}"
     on_value:
       - lambda: |-
           if (x == "ON") {
@@ -364,7 +367,7 @@ script:
     mode: single
     then:
       - mqtt.publish:
-          topic: "cmnd/${plug_mqtt_topic}/POWER"
+          topic: "${plug_mqtt_command_topic}"
           payload: "ON"
       - http_request.get:
           url: "http://${plug_http_ip}/cm?cmnd=Power%20ON"
@@ -375,7 +378,7 @@ script:
     mode: single
     then:
       - mqtt.publish:
-          topic: "cmnd/${plug_mqtt_topic}/POWER"
+          topic: "${plug_mqtt_command_topic}"
           payload: "OFF"
       - http_request.get:
           url: "http://${plug_http_ip}/cm?cmnd=Power%20OFF"
