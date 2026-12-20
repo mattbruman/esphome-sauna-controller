@@ -1,6 +1,11 @@
 # Add sauna-card.js as a JavaScript Module resource, then use this card.
 type: custom:sauna-card
-# Optional overrides (defaults shown):
+# Resize options:
+# aspect_ratio: 1.5     # width/height; overrides the image aspect (1.5 = landscape)
+# height: 400px         # fixed CSS height; the SVG letterboxes inside it
+# Entity check:
+# debug: true           # lists every configured entity and its state below the card
+# Optional entity overrides (defaults shown):
 # image: /local/sauna.png
 # temp_entity: sensor.sauna_temp
 # setpoint_entity: number.set_temp

@@ -203,6 +203,16 @@ Install:
    (Settings → Dashboards → your dashboard → Resources).
 3. Add a card with `type: custom:sauna-card` (see `sauna-card-example.yaml`).
 
+Card options:
+
+- **Resize:** set `aspect_ratio` (width/height, e.g. `1.5` for landscape) to override
+  the image aspect, or `height` (e.g. `400px`) for a fixed CSS height. Without these,
+  the card scales with its width and the image aspect ratio.
+- **Check entities:** set `debug: true` to list every configured entity and its state
+  below the card; missing entities show `NOT FOUND`. Button clicks and `button.press`
+  errors are also logged to the browser console. The Start button stays enabled unless
+  the powered entity is explicitly `off`, so you can test the clicks.
+
 ## Verification
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
