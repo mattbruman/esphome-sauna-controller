@@ -2,6 +2,8 @@
 # Use the visual editor (gear icon on the card) to pick entities and adjust options.
 type: custom:sauna-card
 # Optional YAML equivalents:
+# theme: cyberpunk      # default, cyberpunk, lcars, pipboy, pipboy_amber, matrix,
+                        # tron, nostromo, synthwave, hal, bttf
 # aspect_ratio: 1.5     # width/height; overrides the image aspect (1.5 = landscape)
 # height: 400px         # fixed CSS height; the SVG letterboxes inside it
 # debug: true           # lists every configured entity and its state below the card

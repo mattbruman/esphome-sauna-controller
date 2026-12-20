@@ -197,11 +197,20 @@ responsive custom card (`sauna-card.js`):
 
 Install:
 
-1. Copy `home-assistant/www/sauna.png` and `home-assistant/www/sauna-card.js` into
-   your Home Assistant `www/` directory (create it if needed).
+1. Copy `home-assistant/www/sauna.png`, `home-assistant/www/sauna-card.js`, and the
+   `home-assistant/www/themes/` folder into your Home Assistant `www/` directory
+   (create it if needed).
 2. In Home Assistant, add `/local/sauna-card.js` as a **JavaScript Module** resource
    (Settings → Dashboards → your dashboard → Resources).
 3. Add a card with `type: custom:sauna-card` (see `sauna-card-example.yaml`).
+
+### Themes
+
+Pick a theme in the visual editor or set `theme:` in YAML. Available themes:
+`default`, `cyberpunk`, `lcars`, `pipboy`, `pipboy_amber`, `matrix`, `tron`,
+`nostromo`, `synthwave`, `hal`, `bttf` (Back to the Future). Each theme uses a
+matching recolored sauna image from `home-assistant/www/themes/` plus matching
+card background, text, button colors, glow colors, and font.
 
 Card options (all editable in the visual editor via the card's gear icon):
 
