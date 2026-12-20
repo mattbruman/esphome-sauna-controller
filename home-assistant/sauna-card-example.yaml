@@ -1,0 +1,12 @@
+# Add sauna-card.js as a JavaScript Module resource, then use this card.
+type: custom:sauna-card
+# Optional overrides (defaults shown):
+# image: /local/sauna.png
+# temp_entity: sensor.sauna_temp
+# setpoint_entity: number.set_temp
+# running_entity: binary_sensor.sauna_running
+# powered_entity: binary_sensor.sauna_powered
+# plug_state_entity: text_sensor.plug_state
+# heat_button: button.heat_now
+# power_button: button.sauna_power
+# start_button: button.sauna_start

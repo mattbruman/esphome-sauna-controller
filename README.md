@@ -184,6 +184,25 @@ device name, adjust the IDs in the dashboard file.
 
 Add the view through Home Assistant's raw configuration editor.
 
+## Graphical sauna image card
+
+`home-assistant/www/` contains a background-removed sauna image (`sauna.png`) and a
+responsive custom card (`sauna-card.js`):
+
+- The card renders the sauna image as an SVG that scales to any card width.
+- Current temperature (°F) and Set Temp are overlaid inside the sauna.
+- Heat Now / Power / Start buttons are drawn on the image and press the matching
+  ESPHome buttons.
+- The sauna interior glows red while heating and blue while cooling/off.
+
+Install:
+
+1. Copy `home-assistant/www/sauna.png` and `home-assistant/www/sauna-card.js` into
+   your Home Assistant `www/` directory (create it if needed).
+2. In Home Assistant, add `/local/sauna-card.js` as a **JavaScript Module** resource
+   (Settings → Dashboards → your dashboard → Resources).
+3. Add a card with `type: custom:sauna-card` (see `sauna-card-example.yaml`).
+
 ## Verification
 
 - `esphome config esphome/sauna-controller.yaml` — valid.
