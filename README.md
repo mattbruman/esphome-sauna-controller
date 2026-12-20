@@ -30,8 +30,8 @@ board is active LOW, set `inverted: true` on the two GPIO switches in
    The config targets ESPHome 2026.12.1 (the temperature sensor uses the current
    `one_wire` + `dallas_temp` components; older ESPHome releases still use `dallas`).
 3. Open the device web UI at `http://sauna-controller.local` (user `admin`,
-   password from `secrets.yaml`). It provides the Power/Start buttons, Set Temp
-   input, and live temperature/state readouts.
+   password from `secrets.yaml`). It provides the Heat Now, Power and Start
+   buttons, Set Temp input, and live temperature/state readouts.
 
 ## Operation and interlocks
 
@@ -46,6 +46,10 @@ State machine:
 
 Startup is therefore: one power press, then one start press. Shutdown is always a
 single power press.
+
+**Heat Now** (`button.heat_now`) performs startup in a single press: from OFF it
+presses power, waits 1 s, then presses start; from POWERED it only presses start.
+It is rejected while the sauna is already RUNNING or another sequence is active.
 
 Interlocks:
 
@@ -80,6 +84,7 @@ return the controller to OFF, then restart the sauna normally.
 
 | Entity | Purpose |
 |--------|---------|
+| `button.heat_now` | One-click heat: power on + start |
 | `button.sauna_power` | Press to toggle power (on/off) |
 | `button.sauna_start` | Press to start (interlocked) |
 | `number.set_temp` | Set point for Temp Reached |

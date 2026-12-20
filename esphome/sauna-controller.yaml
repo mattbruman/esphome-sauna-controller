@@ -133,6 +133,46 @@ button:
                 } else {
                   ESP_LOGW("sauna", "Start press rejected: sauna is already running");
                 }
+  # Heat Now performs the full startup in one press: from OFF it presses power,
+  # waits, then presses start; from POWERED it only presses start. Same
+  # interlocks as the individual buttons apply.
+  - platform: template
+    id: heat_now_button
+    name: "Heat Now"
+    icon: mdi:fire
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              return !id(sequence_busy) && !id(sauna_running);
+          then:
+            - lambda: |-
+                id(sequence_busy) = true;
+            - if:
+                condition:
+                  lambda: |-
+                    return !id(sauna_powered);
+                then:
+                  - switch.turn_on: relay_power
+                  - delay: 500ms
+                  - switch.turn_off: relay_power
+                  - delay: 1s
+                  - lambda: |-
+                      id(sauna_powered) = true;
+            - switch.turn_on: relay_start
+            - delay: 500ms
+            - switch.turn_off: relay_start
+            - lambda: |-
+                id(sauna_running) = true;
+                id(sequence_busy) = false;
+                ESP_LOGI("sauna", "Heat Now: sauna is running");
+          else:
+            - lambda: |-
+                if (id(sequence_busy)) {
+                  ESP_LOGW("sauna", "Heat Now ignored: another sequence is running");
+                } else {
+                  ESP_LOGW("sauna", "Heat Now rejected: sauna is already running");
+                }
 
 number:
   # Set point for the temp_reached binary sensor. Optimistic so the web UI and

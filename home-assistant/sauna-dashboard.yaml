@@ -73,6 +73,8 @@ cards:
   - type: entities
     title: Sauna controls
     entities:
+      - entity: button.heat_now
+        name: Heat Now (power on + start)
       - entity: button.sauna_power
         name: Power (press to toggle on/off)
       - entity: button.sauna_start
