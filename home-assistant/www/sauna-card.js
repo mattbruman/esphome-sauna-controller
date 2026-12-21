@@ -164,7 +164,7 @@ class SaunaCard extends HTMLElement {
     const running = runningState === 'on';
     const plug = this._state(c.plug_state_entity);
     const tempF = this._tempF();
-    const actuallyHeating = plug === 'HEATING' || (running && this._trend === 'rising');
+    const actuallyHeating = plug === 'HEATING' || this._trend === 'rising';
     const actuallyCooling = !actuallyHeating && this._trend === 'falling';
     const glow = c.show_glow && tempF !== null && tempF >= 80
       ? (tempF > 100 || actuallyHeating ? 'heating' : actuallyCooling ? 'cooling' : '')
