@@ -196,9 +196,10 @@ responsive custom card (`sauna-card.js`):
   never converted twice); `temp_unit` is only a fallback when the entity has no unit.
 - Heat Now / Power / Start buttons are drawn on the image and press the matching
   ESPHome buttons.
-- The sauna interior glows while heating and while cooling/off, using a soft
-  radial gradient (bright core fading to transparent), a Gaussian blur halo, and
-  a gentle flicker (heat) or slow pulse (cool) animation.
+- The sauna interior glows only at 80°F or above: red when above 100°F or
+  actually heating, and blue only while actually cooling. It uses a soft radial
+  gradient (bright core fading to transparent), a Gaussian blur halo, and a
+  gentle flicker (heat) or slow pulse (cool) animation.
 
 Install:
 

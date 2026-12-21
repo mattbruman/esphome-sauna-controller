@@ -163,11 +163,12 @@ class SaunaCard extends HTMLElement {
     const poweredState = this._state(c.powered_entity);
     const running = runningState === 'on';
     const plug = this._state(c.plug_state_entity);
-    const heating = plug === 'HEATING' || (running && this._trend !== 'falling');
-    const cooling = !heating && (this._trend === 'falling' || plug === 'OFF' || plug === 'POWERED');
-    const glow = c.show_glow ? (heating ? 'heating' : cooling ? 'cooling' : '') : '';
-
     const tempF = this._tempF();
+    const actuallyHeating = plug === 'HEATING' || (running && this._trend === 'rising');
+    const actuallyCooling = !actuallyHeating && this._trend === 'falling';
+    const glow = c.show_glow && tempF !== null && tempF >= 80
+      ? (tempF > 100 || actuallyHeating ? 'heating' : actuallyCooling ? 'cooling' : '')
+      : '';
     const tempText = tempF === null ? '--' : tempF.toFixed(c.temp_decimals) + '°F';
     const setpoint = parseFloat(this._state(c.setpoint_entity));
     const setText = Number.isNaN(setpoint) ? '--' : setpoint.toFixed(0) + '°F';
@@ -216,12 +217,12 @@ class SaunaCard extends HTMLElement {
         </defs>
         <image href="${c.image || theme.image}" x="0" y="0" width="${W}" height="${H}"></image>
         <g class="glow-group glow-heat">
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${heatId})" filter="url(#${blurId})"/>
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${heatId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.42}" ry="${H * 0.48}" fill="url(#${heatId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.30}" ry="${H * 0.38}" fill="url(#${heatId})"/>
         </g>
         <g class="glow-group glow-cool">
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${coolId})" filter="url(#${blurId})"/>
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${coolId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.42}" ry="${H * 0.48}" fill="url(#${coolId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.30}" ry="${H * 0.38}" fill="url(#${coolId})"/>
         </g>
         <text class="temp-value" x="${W / 2}" y="${tempY}" text-anchor="middle">${nowText}</text>
         <text class="temp-value small" x="${W / 2}" y="${setY}" text-anchor="middle">${setTextCombined}</text>
