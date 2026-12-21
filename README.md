@@ -190,10 +190,15 @@ Add the view through Home Assistant's raw configuration editor.
 responsive custom card (`sauna-card.js`):
 
 - The card renders the sauna image as an SVG that scales to any card width.
-- Current temperature (°F) and Set Temp are overlaid inside the sauna.
+- Current temperature and Set Temp are overlaid inside the sauna as single SVG
+  text elements, so both scale with the card at any size. The current temperature
+  is converted using the entity's own `unit_of_measurement` (already-°F values are
+  never converted twice); `temp_unit` is only a fallback when the entity has no unit.
 - Heat Now / Power / Start buttons are drawn on the image and press the matching
   ESPHome buttons.
-- The sauna interior glows red while heating and blue while cooling/off.
+- The sauna interior glows while heating and while cooling/off, using a soft
+  radial gradient (bright core fading to transparent), a Gaussian blur halo, and
+  a gentle flicker (heat) or slow pulse (cool) animation.
 
 Install:
 
@@ -218,9 +223,11 @@ Card options (all editable in the visual editor via the card's gear icon):
   sensors, plug state, and the Heat Now / Power / Start buttons.
 - **Resize:** `aspect_ratio` (width/height, e.g. `1.5` for landscape) overrides the
   image aspect, or `height` (e.g. `400px`) sets a fixed CSS height with letterboxing.
-- **Display:** `temp_unit` (`auto`/`C` convert the °C sensor to °F, `F` means the
-  sensor is already °F), `temp_decimals`, `show_labels`, overlay positions
-  `temp_y` / `set_y` / `buttons_y` (% of image height), and button labels.
+- **Display:** `temp_unit` (`auto` detects the unit from the entity and only
+  converts when needed; `C` forces °C→°F conversion, `F` means the sensor is
+  already °F), `temp_decimals`, `show_labels` (renders `Now …` / `Set …` as one
+  scalable SVG text element each), overlay positions `temp_y` / `set_y` /
+  `buttons_y` (% of image height), and button labels.
 - **Glow:** `show_glow`, `heating_color`, `cooling_color`, `glow_opacity`.
 - **Check entities:** `debug: true` lists every configured entity and its state below
   the card; missing entities show `NOT FOUND`. Button clicks and `button.press`

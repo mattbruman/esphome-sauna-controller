@@ -41,6 +41,15 @@ const SAUNA_THEMES = {
   bttf: { label: 'Back to the Future (flux capacitor)', image: '/local/themes/bttf.png', background: '#000000', text: '#ffff00', button_fill: 'rgba(0,0,0,0.8)', button_stroke: '#ffff00', heating: '#ff0000', cooling: '#0000ff', font: 'monospace' },
 };
 
+function saunaLighten(hex, amount) {
+  if (!/^#([0-9a-f]{6})$/i.test(hex)) return '#ffffff';
+  const num = parseInt(hex.slice(1), 16);
+  const r = Math.round(((num >> 16) & 255) + (255 - ((num >> 16) & 255)) * amount);
+  const g = Math.round(((num >> 8) & 255) + (255 - ((num >> 8) & 255)) * amount);
+  const b = Math.round((num & 255) + (255 - (num & 255)) * amount);
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
 class SaunaCard extends HTMLElement {
   constructor() {
     super();
@@ -49,6 +58,7 @@ class SaunaCard extends HTMLElement {
     this._trend = 'stable';
     this._aspect = 1391 / 800;
     this._signature = '';
+    this._uid = 'sauna' + Math.random().toString(36).slice(2, 8);
     this._onClick = this._onClick.bind(this);
   }
 
@@ -117,6 +127,19 @@ class SaunaCard extends HTMLElement {
     }
   }
 
+  _tempF() {
+    const c = this._config;
+    const obj = this._hass && this._hass.states[c.temp_entity];
+    if (!obj) return null;
+    const raw = parseFloat(obj.state);
+    if (Number.isNaN(raw)) return null;
+    const unit = obj.attributes && obj.attributes.unit_of_measurement;
+    if (unit === '°F' || unit === 'F') return raw;
+    if (unit === '°C' || unit === 'C') return raw * 9 / 5 + 32;
+    if (c.temp_unit === 'F') return raw;
+    return raw * 9 / 5 + 32;
+  }
+
   _onClick(ev) {
     const el = ev.target.closest('[data-action]');
     if (!el || !this._hass) return;
@@ -144,14 +167,12 @@ class SaunaCard extends HTMLElement {
     const cooling = !heating && (this._trend === 'falling' || plug === 'OFF' || plug === 'POWERED');
     const glow = c.show_glow ? (heating ? 'heating' : cooling ? 'cooling' : '') : '';
 
-    const rawTemp = parseFloat(this._state(c.temp_entity));
-    let tempText = '--';
-    if (!Number.isNaN(rawTemp)) {
-      const f = c.temp_unit === 'F' ? rawTemp : rawTemp * 9 / 5 + 32;
-      tempText = f.toFixed(c.temp_decimals) + '°F';
-    }
+    const tempF = this._tempF();
+    const tempText = tempF === null ? '--' : tempF.toFixed(c.temp_decimals) + '°F';
     const setpoint = parseFloat(this._state(c.setpoint_entity));
     const setText = Number.isNaN(setpoint) ? '--' : setpoint.toFixed(0) + '°F';
+    const nowText = c.show_labels ? `Now ${tempText}` : tempText;
+    const setTextCombined = c.show_labels ? `Set ${setText}` : setText;
 
     const W = 1000;
     const ratio = c.aspect_ratio || 1 / this._aspect;
@@ -166,23 +187,44 @@ class SaunaCard extends HTMLElement {
     if (signature === this._signature) return;
     this._signature = signature;
 
+    const heatId = this._uid + 'Heat';
+    const coolId = this._uid + 'Cool';
+    const blurId = this._uid + 'Blur';
     const button = (action, label, x, enabled) => `
       <g data-action="${action}" class="sauna-btn${enabled ? '' : ' disabled'}">
         <rect x="${x}" y="${buttonsY}" width="280" height="90" rx="18"></rect>
         <text x="${x + 140}" y="${buttonsY + 57}" text-anchor="middle">${label}</text>
       </g>`;
 
-    const labels = c.show_labels ? `
-        <text class="temp-label" x="${W / 2}" y="${tempY - 80}" text-anchor="middle">Now</text>
-        <text class="temp-label" x="${W / 2}" y="${setY - 80}" text-anchor="middle">Set</text>` : '';
     const svgStyle = `style="color:${theme.text}${c.height ? `;height:${c.height};width:100%` : ''}"`;
     const svg = `
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" class="sauna-svg ${glow}" ${svgStyle}>
+        <defs>
+          <radialGradient id="${heatId}" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="${saunaLighten(heatingColor, 0.65)}" stop-opacity="0.95"/>
+            <stop offset="45%" stop-color="${heatingColor}" stop-opacity="0.55"/>
+            <stop offset="100%" stop-color="${heatingColor}" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="${coolId}" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stop-color="${saunaLighten(coolingColor, 0.65)}" stop-opacity="0.9"/>
+            <stop offset="45%" stop-color="${coolingColor}" stop-opacity="0.5"/>
+            <stop offset="100%" stop-color="${coolingColor}" stop-opacity="0"/>
+          </radialGradient>
+          <filter id="${blurId}" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="18"/>
+          </filter>
+        </defs>
         <image href="${c.image || theme.image}" x="0" y="0" width="${W}" height="${H}"></image>
-        <ellipse class="glow" cx="${W / 2}" cy="${tempY}" rx="${W * 0.38}" ry="${H * 0.25}"></ellipse>
-        ${labels}
-        <text class="temp-value" x="${W / 2}" y="${tempY}" text-anchor="middle">${tempText}</text>
-        <text class="temp-value small" x="${W / 2}" y="${setY}" text-anchor="middle">${setText}</text>
+        <g class="glow-group glow-heat">
+          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${heatId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${heatId})"/>
+        </g>
+        <g class="glow-group glow-cool">
+          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${coolId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${coolId})"/>
+        </g>
+        <text class="temp-value" x="${W / 2}" y="${tempY}" text-anchor="middle">${nowText}</text>
+        <text class="temp-value small" x="${W / 2}" y="${setY}" text-anchor="middle">${setTextCombined}</text>
         ${button('heat', c.heat_label, 50, !running)}
         ${button('power', c.power_label, 360, true)}
         ${button('start', c.start_label, 670, runningState !== 'on' && poweredState !== 'off')}
@@ -209,14 +251,14 @@ class SaunaCard extends HTMLElement {
         <style>
           .sauna-card { border-radius: 12px; overflow: hidden; }
           .sauna-svg { display: block; width: 100%; height: auto; }
-          .sauna-svg .glow { opacity: 0; transition: opacity 0.6s; }
-          .sauna-svg.heating .glow { fill: ${heatingColor}; animation: saunaPulse 2s infinite; }
-          .sauna-svg.cooling .glow { fill: ${coolingColor}; opacity: ${c.glow_opacity}; }
-          @keyframes saunaPulse { 0%, 100% { opacity: ${c.glow_opacity * 0.5}; } 50% { opacity: ${c.glow_opacity}; } }
+          .glow-group { opacity: 0; transition: opacity 0.8s; pointer-events: none; }
+          .sauna-svg.heating .glow-heat { opacity: 1; animation: saunaHeat 2.5s ease-in-out infinite; }
+          .sauna-svg.cooling .glow-cool { opacity: 1; animation: saunaCool 4s ease-in-out infinite; }
+          @keyframes saunaHeat { 0%, 100% { opacity: 0.65; } 50% { opacity: 1; } }
+          @keyframes saunaCool { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.65; } }
           .sauna-svg text { fill: currentColor; paint-order: stroke; stroke: rgba(0,0,0,0.65); stroke-width: 6px; }
-          .sauna-svg .temp-label { font-size: 34px; }
-          .sauna-svg .temp-value { font-size: 84px; font-weight: 700; stroke-width: 8px; }
-          .sauna-svg .temp-value.small { font-size: 54px; }
+          .sauna-svg .temp-value { font-size: 72px; font-weight: 700; stroke-width: 8px; }
+          .sauna-svg .temp-value.small { font-size: 48px; }
           .sauna-svg .sauna-btn rect { fill: ${theme.button_fill}; stroke: ${theme.button_stroke}; stroke-width: 3px; }
           .sauna-svg .sauna-btn text { font-size: 36px; stroke-width: 4px; }
           .sauna-svg .sauna-btn { cursor: pointer; }
