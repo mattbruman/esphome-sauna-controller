@@ -216,12 +216,12 @@ class SaunaCard extends HTMLElement {
         </defs>
         <image href="${c.image || theme.image}" x="0" y="0" width="${W}" height="${H}"></image>
         <g class="glow-group glow-heat">
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${heatId})" filter="url(#${blurId})"/>
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${heatId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.42}" ry="${H * 0.48}" fill="url(#${heatId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.30}" ry="${H * 0.38}" fill="url(#${heatId})"/>
         </g>
         <g class="glow-group glow-cool">
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.42}" ry="${H * 0.28}" fill="url(#${coolId})" filter="url(#${blurId})"/>
-          <ellipse cx="${W / 2}" cy="${tempY}" rx="${W * 0.30}" ry="${H * 0.20}" fill="url(#${coolId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.42}" ry="${H * 0.48}" fill="url(#${coolId})" filter="url(#${blurId})"/>
+          <ellipse cx="${W / 2}" cy="${H / 2}" rx="${W * 0.30}" ry="${H * 0.38}" fill="url(#${coolId})"/>
         </g>
         <text class="temp-value" x="${W / 2}" y="${tempY}" text-anchor="middle">${nowText}</text>
         <text class="temp-value small" x="${W / 2}" y="${setY}" text-anchor="middle">${setTextCombined}</text>
