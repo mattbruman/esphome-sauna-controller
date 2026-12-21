@@ -233,64 +233,95 @@ class SaunaCard extends HTMLElement {
 class SaunaCardEditor extends HTMLElement {
   constructor() {
     super();
-    this._schema = [
-      { name: 'theme', selector: { select: { options: Object.keys(SAUNA_THEMES) } } },
-      { name: 'image', selector: { text: {} } },
-      { name: 'temp_entity', selector: { entity: { domain: 'sensor' } } },
-      { name: 'setpoint_entity', selector: { entity: { domain: 'number' } } },
-      { name: 'running_entity', selector: { entity: { domain: 'binary_sensor' } } },
-      { name: 'powered_entity', selector: { entity: { domain: 'binary_sensor' } } },
-      { name: 'plug_state_entity', selector: { entity: { domain: 'text_sensor' } } },
-      { name: 'heat_button', selector: { entity: { domain: 'button' } } },
-      { name: 'power_button', selector: { entity: { domain: 'button' } } },
-      { name: 'start_button', selector: { entity: { domain: 'button' } } },
-      { name: 'aspect_ratio', selector: { number: { min: 0.1, max: 10, step: 0.1, mode: 'box' } } },
-      { name: 'height', selector: { text: {} } },
-      { name: 'temp_unit', selector: { select: { options: ['auto', 'C', 'F'] } } },
-      { name: 'temp_decimals', selector: { number: { min: 0, max: 2, step: 1, mode: 'box' } } },
-      { name: 'show_labels', selector: { boolean: {} } },
-      { name: 'temp_y', selector: { number: { min: 0, max: 100, step: 1, mode: 'slider' } } },
-      { name: 'set_y', selector: { number: { min: 0, max: 100, step: 1, mode: 'slider' } } },
-      { name: 'buttons_y', selector: { number: { min: 0, max: 100, step: 1, mode: 'slider' } } },
-      { name: 'show_glow', selector: { boolean: {} } },
-      { name: 'heating_color', selector: { text: {} } },
-      { name: 'cooling_color', selector: { text: {} } },
-      { name: 'glow_opacity', selector: { number: { min: 0, max: 1, step: 0.05, mode: 'slider' } } },
-      { name: 'heat_label', selector: { text: {} } },
-      { name: 'power_label', selector: { text: {} } },
-      { name: 'start_label', selector: { text: {} } },
-      { name: 'debug', selector: { boolean: {} } },
-    ];
+    this._config = {};
+    this._onChange = this._onChange.bind(this);
   }
 
   setConfig(config) {
     this._config = config || {};
+    this._rendered = false;
     this._render();
   }
 
   set hass(hass) {
-    const first = !this._hass;
     this._hass = hass;
-    if (first) this._render();
+    this._render();
+  }
+
+  connectedCallback() {
+    this.addEventListener('change', this._onChange);
+    this.addEventListener('input', this._onChange);
+    this._render();
+  }
+
+  disconnectedCallback() {
+    this.removeEventListener('change', this._onChange);
+    this.removeEventListener('input', this._onChange);
+  }
+
+  _entitySelect(key, domain, current) {
+    const entities = Object.keys(this._hass.states).filter((e) => e.startsWith(domain + '.'));
+    if (current && !entities.includes(current)) entities.unshift(current);
+    const options = entities.map((e) => `<option value="${e}"${e === current ? ' selected' : ''}>${e}</option>`).join('');
+    return `<label>${key}<select data-key="${key}">${options}</select></label>`;
   }
 
   _render() {
     if (!this._hass || !this._config || this._rendered) return;
     this._rendered = true;
+    const c = { ...SAUNA_DEFAULTS, ...this._config };
+    const text = (key) => `<label>${key}<input data-key="${key}" type="text" value="${c[key] ?? ''}"></label>`;
+    const num = (key, min, max, step) => `<label>${key}<input data-key="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${c[key] ?? ''}"></label>`;
+    const range = (key, min, max, step) => `<label>${key}<input data-key="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${c[key]}"></label>`;
+    const check = (key) => `<label><input data-key="${key}" type="checkbox"${c[key] ? ' checked' : ''}> ${key}</label>`;
+    const select = (key, options) => `<label>${key}<select data-key="${key}">${options.map((o) => `<option value="${o}"${o === c[key] ? ' selected' : ''}>${o}</option>`).join('')}</select></label>`;
     this.innerHTML = `
-      <ha-form
-        .hass=${this._hass}
-        .data=${this._config}
-        .schema=${this._schema}
-        @value-changed=${this._valueChanged}
-      ></ha-form>`;
+      <style>
+        label { display: block; margin: 8px 0; }
+        input, select { width: 100%; box-sizing: border-box; }
+      </style>
+      ${select('theme', Object.keys(SAUNA_THEMES))}
+      ${text('image')}
+      ${this._entitySelect('temp_entity', 'sensor', c.temp_entity)}
+      ${this._entitySelect('setpoint_entity', 'number', c.setpoint_entity)}
+      ${this._entitySelect('running_entity', 'binary_sensor', c.running_entity)}
+      ${this._entitySelect('powered_entity', 'binary_sensor', c.powered_entity)}
+      ${this._entitySelect('plug_state_entity', 'text_sensor', c.plug_state_entity)}
+      ${this._entitySelect('heat_button', 'button', c.heat_button)}
+      ${this._entitySelect('power_button', 'button', c.power_button)}
+      ${this._entitySelect('start_button', 'button', c.start_button)}
+      ${num('aspect_ratio', 0.1, 10, 0.1)}
+      ${text('height')}
+      ${select('temp_unit', ['auto', 'C', 'F'])}
+      ${num('temp_decimals', 0, 2, 1)}
+      ${check('show_labels')}
+      ${range('temp_y', 0, 100, 1)}
+      ${range('set_y', 0, 100, 1)}
+      ${range('buttons_y', 0, 100, 1)}
+      ${check('show_glow')}
+      ${text('heating_color')}
+      ${text('cooling_color')}
+      ${range('glow_opacity', 0, 1, 0.05)}
+      ${text('heat_label')}
+      ${text('power_label')}
+      ${text('start_label')}
+      ${check('debug')}`;
   }
 
-  _valueChanged(ev) {
-    ev.stopPropagation();
-    const config = ev.detail.value;
+  _onChange(ev) {
+    const key = ev.target.dataset.key;
+    if (!key) return;
+    let value;
+    if (ev.target.type === 'checkbox') {
+      value = ev.target.checked;
+    } else if (ev.target.type === 'number' || ev.target.type === 'range') {
+      value = ev.target.value === '' ? null : parseFloat(ev.target.value);
+    } else {
+      value = ev.target.value;
+    }
+    this._config = { ...this._config, [key]: value };
     this.dispatchEvent(new CustomEvent('config-changed', {
-      detail: { config },
+      detail: { config: this._config },
       bubbles: true,
       composed: true,
     }));
