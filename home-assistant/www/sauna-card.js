@@ -163,11 +163,12 @@ class SaunaCard extends HTMLElement {
     const poweredState = this._state(c.powered_entity);
     const running = runningState === 'on';
     const plug = this._state(c.plug_state_entity);
-    const heating = plug === 'HEATING' || (running && this._trend !== 'falling');
-    const cooling = !heating && (this._trend === 'falling' || plug === 'OFF' || plug === 'POWERED');
-    const glow = c.show_glow ? (heating ? 'heating' : cooling ? 'cooling' : '') : '';
-
     const tempF = this._tempF();
+    const actuallyHeating = plug === 'HEATING' || (running && this._trend === 'rising');
+    const actuallyCooling = !actuallyHeating && this._trend === 'falling';
+    const glow = c.show_glow && tempF !== null && tempF >= 80
+      ? (tempF > 100 || actuallyHeating ? 'heating' : actuallyCooling ? 'cooling' : '')
+      : '';
     const tempText = tempF === null ? '--' : tempF.toFixed(c.temp_decimals) + '°F';
     const setpoint = parseFloat(this._state(c.setpoint_entity));
     const setText = Number.isNaN(setpoint) ? '--' : setpoint.toFixed(0) + '°F';
